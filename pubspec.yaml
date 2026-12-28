@@ -42,4 +42,8 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Neo
+      fonts:
+        - asset: assets/fonts/Jersey15-Regular.ttf
   

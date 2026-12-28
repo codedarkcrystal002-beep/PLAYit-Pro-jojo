@@ -63,7 +63,7 @@ String _resolveAppFontFamily(String family) {
   switch (family) {
     case 'Slab': return 'serif';
     case 'Square': return 'monospace';
-    case 'Neo': return 'sans-serif-light';
+    case 'Neo': return 'Neo';
     case 'Grotesk': return 'sans-serif';
     default: return 'sans-serif';
   }
@@ -517,7 +517,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void _openSortSheet() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xCC000000),
+      backgroundColor: const Color(0xE6000000),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => Padding(
@@ -628,7 +628,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Color(0xCC000000), Color(0xCC000000)],
+                colors: [Color(0xE6000000), Color(0xE6000000)],
               ),
             ),
           ),
@@ -924,7 +924,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     right: 0,
                     child: Container(
                       padding: const EdgeInsets.all(6),
-                      color: const Color(0xCC000000),
+                      color: const Color(0xE6000000),
                       child: Text(
                         item.title ?? 'Video',
                         maxLines: 1,
@@ -979,7 +979,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               right: 4,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(4)),
+                                decoration: BoxDecoration(color: const Color(0xE6000000), borderRadius: BorderRadius.circular(4)),
                                 child: Text(dur, style: const TextStyle(fontSize: 10, color: Colors.white)),
                               ),
                             ),
@@ -1017,7 +1017,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   onPressed: () {
                     showModalBottomSheet(
                       context: context,
-                      backgroundColor: const Color(0xCC000000),
+                      backgroundColor: const Color(0xE6000000),
                       builder: (ctx) => Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1070,7 +1070,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               if (!mounted) return;
                               showModalBottomSheet(
                                 context: context,
-                                backgroundColor: const Color(0xCC000000),
+                                backgroundColor: const Color(0xE6000000),
                                 builder: (pCtx) => ListView.builder(
                                   shrinkWrap: true,
                                   itemCount: pls.length,
@@ -1159,10 +1159,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       margin: const EdgeInsets.fromLTRB(26, 4, 26, 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xCC000000),
+        color: const Color(0xE6000000),
         borderRadius: BorderRadius.circular(36),
         border: Border.all(color: Colors.white12),
-        boxShadow: const [BoxShadow(color: const Color(0xCC000000), blurRadius: 12, offset: Offset(0, 4))],
+        boxShadow: const [BoxShadow(color: const Color(0xE6000000), blurRadius: 12, offset: Offset(0, 4))],
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1238,7 +1238,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
-              color: const Color(0xCC000000),
+              color: const Color(0xE6000000),
               borderRadius: BorderRadius.circular(30),
               border: Border.all(color: widget.accent.withValues(alpha: 0.45)),
             ),
@@ -1578,7 +1578,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
   void _openFolderSort() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xCC000000),
+      backgroundColor: const Color(0xE6000000),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => Padding(
@@ -1659,7 +1659,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xCC000000),
+        color: const Color(0xE6000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
@@ -1846,7 +1846,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xCC000000),
+        backgroundColor: const Color(0xE6000000),
         title: const Text('New Playlist'),
         content: TextField(controller: c, decoration: const InputDecoration(hintText: 'Playlist name')),
         actions: [
@@ -1874,7 +1874,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xCC000000),
+        backgroundColor: const Color(0xE6000000),
         title: const Text('Delete playlist?'),
         content: Text('Delete "$name"? Media files will not be deleted.'),
         actions: [
@@ -1984,7 +1984,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   Future<void> _addItems() async {
     await showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xCC000000),
+      backgroundColor: const Color(0xE6000000),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => ListView.builder(
           itemCount: widget.allItems.length,
@@ -2016,7 +2016,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xCC000000),
+        color: const Color(0xE6000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(

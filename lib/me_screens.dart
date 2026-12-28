@@ -25,6 +25,7 @@ class MeTabScreen extends StatefulWidget {
   final double bl;
   final Function(Color, String?, double, double) onSaveTheme;
   final VoidCallback onRefresh;
+  final Function(String, double, double, double) onSaveFont;
 
   const MeTabScreen({
     super.key,
@@ -34,6 +35,7 @@ class MeTabScreen extends StatefulWidget {
     required this.bl,
     required this.onSaveTheme,
     required this.onRefresh,
+    required this.onSaveFont,
   });
 
   @override
@@ -150,6 +152,9 @@ class _MeTabScreenState extends State<MeTabScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 12),
+        _card(context, Icons.font_download_outlined, 'Fonts', 'Family, width, weight & roundness',
+          () => Navigator.push(context, MaterialPageRoute(builder: (_) => FontCustomizationScreen(onSave: widget.onSaveFont)))),
         const SizedBox(height: 12),
         _card(
           context,
@@ -277,7 +282,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
         }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restore failed: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restore failed: $e'), duration: const Duration(seconds: 1)));
       return;
     }
     _items.removeAt(idx);
@@ -286,7 +291,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     if (mounted) {
       setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: const Text('Restored successfully'), backgroundColor: widget.accent),
+        SnackBar(content: const Text('Restored successfully'), backgroundColor: widget.accent, duration: const Duration(seconds: 1)),
       );
     }
   }
@@ -309,7 +314,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
         if (await f.exists()) await f.delete();
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $e'), duration: const Duration(seconds: 1)));
       return;
     }
     final p = await SharedPreferences.getInstance();
@@ -432,7 +437,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
       if (!canCheck) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Biometric not set up in phone settings')),
+            const SnackBar(content: Text('Biometric not set up in phone settings'), duration: Duration(seconds: 1)),
           );
         }
         return;
@@ -449,7 +454,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Biometric error: $e')),
+          SnackBar(content: Text('Biometric error: $e'), duration: const Duration(seconds: 1)),
         );
       }
     }
@@ -479,7 +484,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
     if (_patternNodes.length < 4) {
       setState(() => _patternNodes.clear());
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Connect at least 4 to 9 dots'), backgroundColor: Colors.redAccent),
+        const SnackBar(content: Text('Connect at least 4 to 9 dots'), backgroundColor: Colors.redAccent, duration: Duration(seconds: 1)),
       );
       return;
     }
@@ -495,7 +500,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
       setState(() => _patternNodes.clear());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Wrong Pattern! Try again'), backgroundColor: Colors.redAccent),
+          const SnackBar(content: Text('Wrong Pattern! Try again'), backgroundColor: Colors.redAccent, duration: Duration(seconds: 1)),
         );
       }
     }
@@ -607,7 +612,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                                 } else if (v.trim().length == 4) {
                                   _pinCtrl.clear();
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Wrong PIN! Try again'), backgroundColor: Colors.redAccent),
+                                    const SnackBar(content: Text('Wrong PIN! Try again'), backgroundColor: Colors.redAccent, duration: Duration(seconds: 1)),
                                   );
                                 }
                               },
@@ -896,7 +901,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                             setState(() {});
                             ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(
                               content: Text(errors.isEmpty ? '$moved file(s) moved to Privacy Folder' : '$moved moved, ${errors.length} failed. ${errors.first}'),
-                              duration: const Duration(seconds: 5),
+                              duration: const Duration(seconds: 1),
                             ));
                           }
                         },
@@ -938,7 +943,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
       _selectedEntries.clear();
       _selectionMode = false;
     });
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$moved item(s) moved to Recycle Bin')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$moved item(s) moved to Recycle Bin'), duration: const Duration(seconds: 1)));
   }
 
   void _toggleEntrySelection(String entry) {
@@ -1002,7 +1007,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
     final error = await _restoreVaultEntry(_entries[idx]);
     if (error != null) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not restore file: $error')),
+        SnackBar(content: Text('Could not restore file: $error'), duration: const Duration(seconds: 1)),
       );
       return;
     }
@@ -1010,7 +1015,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
     if (mounted) {
       setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Restored to internal storage')),
+        const SnackBar(content: Text('Restored to internal storage'), duration: Duration(seconds: 1)),
       );
     }
   }
@@ -1040,7 +1045,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
         ? '$restored file(s) restored to internal storage'
         : '$restored restored, ${failures.length} failed. ${failures.first}';
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 5)),
+      SnackBar(content: Text(message), duration: const Duration(seconds: 1)),
     );
   }
 
@@ -1128,7 +1133,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                   await prefs.setInt('priv_type', t);
                   if (t == 1) await prefs.remove('priv_pat');
                   if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t == 0 ? 'Lock method changed to PIN' : t == 1 ? 'Lock method changed to Pattern (draw new pattern next time)' : t == 2 ? 'Lock method changed to Fingerprint' : 'Lock method changed to Face Lock')));
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t == 0 ? 'Lock method changed to PIN' : t == 1 ? 'Lock method changed to Pattern (draw new pattern next time)' : t == 2 ? 'Lock method changed to Fingerprint' : 'Lock method changed to Face Lock'), duration: const Duration(seconds: 1)));
                 },
                 itemBuilder: (_) => [
                   PopupMenuItem(value: 'multi', child: Text(_selectionMode ? 'Exit Multi Select' : 'Multi Select')),
@@ -1248,7 +1253,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                             final privateFile = File(parts[0]);
                             if (!await privateFile.exists()) {
                               if (!mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Private media file not found')));
+                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Private media file not found'), duration: Duration(seconds: 1)));
                               return;
                             }
                             if (isVid) {
@@ -1256,7 +1261,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                               Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(file: privateFile, title: name, accent: widget.accent)));
                             } else {
                               try { await GlobalAudio.playPrivateFile(privateFile, name); }
-                              catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Unable to play private audio: $e'))); }
+                              catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Unable to play private audio: $e'), duration: const Duration(seconds: 1))); }
                             }
                           },
                         );
@@ -1555,5 +1560,48 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
         ],
       ),
     );
+  }
+}
+
+
+class FontCustomizationScreen extends StatefulWidget {
+  final Function(String, double, double, double) onSave;
+  const FontCustomizationScreen({super.key, required this.onSave});
+  @override
+  State<FontCustomizationScreen> createState() => _FontCustomizationScreenState();
+}
+class _FontCustomizationScreenState extends State<FontCustomizationScreen> {
+  String _family = 'Grotesk';
+  double _width = 0.0, _weight = 0.5, _roundness = 0.5;
+  static const _families = ['Slab', 'Square', 'Neo', 'Grotesk'];
+  @override
+  void initState() { super.initState(); _load(); }
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() { _family = p.getString('font_family') ?? 'Grotesk'; _width = p.getDouble('font_width') ?? 0.0; _weight = p.getDouble('font_weight') ?? 0.5; _roundness = p.getDouble('font_roundness') ?? 0.5; });
+  }
+  Future<void> _save() async {
+    await widget.onSave(_family, _width, _weight, _roundness);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Font settings saved'), duration: Duration(seconds: 1)));
+    Navigator.pop(context);
+  }
+  @override
+  Widget build(BuildContext context) {
+    final fam = _family == 'Slab' ? 'serif' : _roundness > 0.65 ? 'sans-serif-rounded' : _family == 'Neo' ? 'sans-serif-light' : 'sans-serif';
+    final wt = FontWeight.values[(1 + (_weight * 7).round()).clamp(1, 8).toInt()];
+    final sample = TextStyle(fontFamily: fam, fontWeight: wt, fontVariations: [FontVariation('wdth', 75 + (_width * 25)), FontVariation('wght', 100 + (_weight * 700))], fontSize: 22);
+    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: const Text('Fonts')),
+      body: ListView(padding: const EdgeInsets.all(18), children: [
+        ..._families.map((f) => Card(color: const Color(0xFF000000), child: RadioListTile<String>(value: f, groupValue: _family, activeColor: const Color(0xFFB2C5FF), title: Text(f), subtitle: Text('This is my favorite device  ABCDE abcde 1234567890', maxLines: 2, style: sample), onChanged: (v) => setState(() => _family = v!)))),
+        const SizedBox(height: 16),
+        Text('Width'), Slider(value: _width, min: -1, max: 1, onChanged: (v) => setState(() => _width = v)),
+        Text('Weight'), Slider(value: _weight, onChanged: (v) => setState(() => _weight = v)),
+        Text('Roundness'), Slider(value: _roundness, onChanged: (v) => setState(() => _roundness = v)),
+        const SizedBox(height: 12), const Text('Preview', style: TextStyle(color: Colors.white70)),
+        Text('This is my favorite device\nABCDE abcde 1234567890', textAlign: TextAlign.center, style: sample),
+        const SizedBox(height: 20), Row(mainAxisAlignment: MainAxisAlignment.end, children: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')), const SizedBox(width: 12), FilledButton(onPressed: _save, child: const Text('OK'))]),
+      ]));
   }
 }

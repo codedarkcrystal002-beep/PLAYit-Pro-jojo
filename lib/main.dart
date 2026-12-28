@@ -136,7 +136,6 @@ class _PlayitAppState extends State<PlayitApp> {
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: Colors.transparent,
         colorScheme: ColorScheme.dark(primary: _accent),
-        fontFamily: _fontFamily == 'Slab' ? 'serif' : _fontRoundness > 0.65 ? 'sans-serif-rounded' : _fontFamily == 'Neo' ? 'sans-serif-light' : 'sans-serif',
         textTheme: ThemeData.dark().textTheme.apply(
           fontFamily: _fontFamily == 'Slab' ? 'serif' : _fontRoundness > 0.65 ? 'sans-serif-rounded' : _fontFamily == 'Neo' ? 'sans-serif-light' : 'sans-serif',
           bodyColor: Colors.white, displayColor: Colors.white,

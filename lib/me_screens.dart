@@ -74,7 +74,7 @@ class _MeTabScreenState extends State<MeTabScreen> {
               ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
           } catch (_) {}
           return AlertDialog(
-            backgroundColor: const Color(0xFF1A1A1A),
+            backgroundColor: const Color(0xFF000000),
             title: const Text('Frame Capture Folder', style: TextStyle(fontSize: 17)),
             content: SizedBox(
               width: 340,
@@ -204,7 +204,7 @@ class _MeTabScreenState extends State<MeTabScreen> {
     return ListTile(
       onTap: onTap,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      tileColor: Colors.white.withValues(alpha: 0.08),
+      tileColor: Colors.black,
       leading: Icon(icon, color: widget.accent, size: 26),
       title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
       subtitle: sub != null
@@ -323,7 +323,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF121212),
+        color: const Color(0xFF000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
@@ -838,7 +838,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF171717),
+      backgroundColor: const Color(0xFF000000),
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) {
           final allSelected = items.isNotEmpty && selected.length == items.length;
@@ -1097,7 +1097,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF121212),
+        color: const Color(0xFF000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
@@ -1151,7 +1151,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
             onPressed: () {
               showModalBottomSheet(
                 context: context,
-                backgroundColor: const Color(0xFF1A1A1A),
+                backgroundColor: const Color(0xFF000000),
                 builder: (_) => SafeArea(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1385,7 +1385,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF141414),
+      backgroundColor: const Color(0xFF000000),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -1408,7 +1408,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: Colors.white24, width: 2),
-                color: const Color(0xFF1E1E1E),
+                color: const Color(0xFF000000),
                 image: _w != null ? DecorationImage(image: ResizeImage(FileImage(File(_w!)), width: 480), fit: BoxFit.cover) : null,
               ),
               child: ClipRRect(

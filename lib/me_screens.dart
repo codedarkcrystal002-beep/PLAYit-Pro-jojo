@@ -76,7 +76,7 @@ class _MeTabScreenState extends State<MeTabScreen> {
               ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
           } catch (_) {}
           return AlertDialog(
-            backgroundColor: const Color(0xCC000000),
+            backgroundColor: const Color(0xE6000000),
             title: const Text('Frame Capture Folder', style: TextStyle(fontSize: 17)),
             content: SizedBox(
               width: 340,
@@ -328,7 +328,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xCC000000),
+        color: const Color(0xE6000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
@@ -510,7 +510,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xCC000000),
+        color: const Color(0xE6000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
@@ -843,7 +843,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xCC000000),
+      backgroundColor: const Color(0xE6000000),
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) {
           final allSelected = items.isNotEmpty && selected.length == items.length;
@@ -980,15 +980,33 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
     var copiedForRestore = false;
     try {
       if (!await vFile.exists()) throw Exception('Private media file not found');
-      if (!await originalDir.exists()) await originalDir.create(recursive: true);
       if (await dest.exists()) throw Exception('A file with this name already exists in the original folder');
-      await vFile.copy(dest.path);
-      copiedForRestore = true;
-      if (!await dest.exists() || await dest.length() != await vFile.length()) {
-        throw Exception('Restored file could not be verified');
+      final originalPath = parts[1];
+      const emulatedRoot = '/storage/emulated/0/';
+      if (parts[3] == '1' && originalPath.startsWith(emulatedRoot)) {
+        // Scoped storage blocks direct File.copy() into arbitrary shared folders.
+        // Save through MediaStore, preserving the original relative folder.
+        var relativePath = originalPath.substring(emulatedRoot.length);
+        if (relativePath.isNotEmpty && !relativePath.endsWith('/')) relativePath = '$relativePath/';
+        final restored = await PhotoManager.editor.saveVideo(
+          vFile,
+          title: parts[2],
+          relativePath: relativePath.isEmpty ? 'Movies/' : relativePath,
+        );
+        if (restored == null) throw Exception('Android could not restore this video to shared storage');
+        await vFile.delete();
+      } else {
+        // App-private or audio paths may still be directly writable. If Android
+        // denies access, keep the vault copy intact and report the failure.
+        if (!await originalDir.exists()) await originalDir.create(recursive: true);
+        await vFile.copy(dest.path);
+        copiedForRestore = true;
+        if (!await dest.exists() || await dest.length() != await vFile.length()) {
+          throw Exception('Restored file could not be verified');
+        }
+        await _mediaChannel.invokeMethod<String>('scanMedia', {'path': dest.path});
+        await vFile.delete();
       }
-      await _mediaChannel.invokeMethod<String>('scanMedia', {'path': dest.path});
-      await vFile.delete();
     } catch (e) {
       if (copiedForRestore && await dest.exists() && await vFile.exists()) {
         await dest.delete();
@@ -1060,7 +1078,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
           margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           decoration: BoxDecoration(
-            color: const Color(0xCC000000),
+            color: const Color(0xE6000000),
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: widget.accent.withValues(alpha: 0.45)),
           ),
@@ -1102,7 +1120,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xCC000000),
+        color: const Color(0xE6000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
@@ -1121,7 +1139,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                 ),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert_rounded),
-                color: const Color(0xCC000000),
+                color: const Color(0xE6000000),
                 onSelected: (action) async {
                   if (action == 'select_all') { await _selectAllVisible(); return; }
                   if (action == 'multi') { setState(() => _selectionMode = !_selectionMode); return; }
@@ -1156,7 +1174,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
             onPressed: () {
               showModalBottomSheet(
                 context: context,
-                backgroundColor: const Color(0xCC000000),
+                backgroundColor: const Color(0xE6000000),
                 builder: (_) => SafeArea(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1390,7 +1408,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xCC000000),
+      backgroundColor: const Color(0xE6000000),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -1413,7 +1431,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: Colors.white24, width: 2),
-                color: const Color(0xCC000000),
+                color: const Color(0xE6000000),
                 image: _w != null ? DecorationImage(image: ResizeImage(FileImage(File(_w!)), width: 480), fit: BoxFit.cover) : null,
               ),
               child: ClipRRect(
@@ -1591,7 +1609,7 @@ class _FontCustomizationScreenState extends State<FontCustomizationScreen> {
     switch (family) {
       case 'Slab': return 'serif';
       case 'Square': return 'monospace';
-      case 'Neo': return 'sans-serif-light';
+      case 'Neo': return 'Neo';
       case 'Grotesk': return 'sans-serif';
       default: return 'sans-serif';
     }
@@ -1601,7 +1619,13 @@ class _FontCustomizationScreenState extends State<FontCustomizationScreen> {
   Widget build(BuildContext context) {
     final fam = _resolvedFamily(_family);
     final wt = FontWeight.values[(1 + (_weight * 7).round()).clamp(1, 8).toInt()];
-    final sample = TextStyle(
+    // Family cards are stable samples. The customization sliders affect only
+    // the dedicated Review text below, not every family sample simultaneously.
+    TextStyle familySample(String family) => TextStyle(
+      fontFamily: _resolvedFamily(family), fontSize: 18,
+      fontWeight: FontWeight.w400, letterSpacing: 0,
+    );
+    final reviewStyle = TextStyle(
       fontFamily: fam, fontWeight: wt,
       fontVariations: [
         FontVariation('wdth', (75 + (_width * 25)).clamp(50.0, 100.0).toDouble()),
@@ -1611,13 +1635,13 @@ class _FontCustomizationScreenState extends State<FontCustomizationScreen> {
     );
     return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: const Text('Fonts')),
       body: ListView(padding: const EdgeInsets.all(18), children: [
-        ..._families.map((f) => Card(color: const Color(0xCC000000), child: RadioListTile<String>(value: f, groupValue: _family, activeColor: const Color(0xFFB2C5FF), title: Text(f), subtitle: Text('This is my favorite device  ABCDE abcde 1234567890', maxLines: 2, style: sample), onChanged: (v) => setState(() => _family = v!)))),
+        ..._families.map((f) => Card(color: const Color(0xE6000000), child: RadioListTile<String>(value: f, groupValue: _family, activeColor: const Color(0xFFB2C5FF), title: Text(f), subtitle: Text('This is my favorite device  ABCDE abcde 1234567890', maxLines: 2, style: familySample(f)), onChanged: (v) => setState(() => _family = v!)))),
         const SizedBox(height: 16),
         Text('Width'), Slider(value: _width, min: -1, max: 1, onChanged: (v) => setState(() => _width = v)),
         Text('Weight'), Slider(value: _weight, onChanged: (v) => setState(() => _weight = v)),
         Text('Roundness'), Slider(value: _roundness, onChanged: (v) => setState(() => _roundness = v)),
-        const SizedBox(height: 12), const Text('Preview', style: TextStyle(color: Colors.white70)),
-        Text('This is my favorite device\nABCDE abcde 1234567890', textAlign: TextAlign.center, style: sample),
+        const SizedBox(height: 12), const Text('Review', style: TextStyle(color: Colors.white70)),
+        Text('This is my favorite device\nABCDE abcde 1234567890', textAlign: TextAlign.center, style: reviewStyle),
         const SizedBox(height: 20), Row(mainAxisAlignment: MainAxisAlignment.end, children: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')), const SizedBox(width: 12), FilledButton(onPressed: _save, child: const Text('OK'))]),
       ]));
   }

@@ -69,6 +69,10 @@ class _PlayitAppState extends State<PlayitApp> {
   String? _wallpaper;
   double _opacity = 0.55;
   double _blur = 0.0;
+  String _fontFamily = 'Grotesk';
+  double _fontWidth = 0.0;
+  double _fontWeight = 0.5;
+  double _fontRoundness = 0.5;
 
   @override
   void initState() {
@@ -84,8 +88,21 @@ class _PlayitAppState extends State<PlayitApp> {
       _wallpaper = (wp != null && File(wp).existsSync()) ? wp : null;
       _opacity = p.getDouble('opacity') ?? 0.55;
       _blur = p.getDouble('blur') ?? 0.0;
+      _fontFamily = p.getString('font_family') ?? 'Grotesk';
+      _fontWidth = p.getDouble('font_width') ?? 0.0;
+      _fontWeight = p.getDouble('font_weight') ?? 0.5;
+      _fontRoundness = p.getDouble('font_roundness') ?? 0.5;
     });
     GlobalAudio.wallPath = _wallpaper;
+  }
+
+  Future<void> _saveFont(String family, double width, double weight, double roundness) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('font_family', family);
+    await p.setDouble('font_width', width);
+    await p.setDouble('font_weight', weight);
+    await p.setDouble('font_roundness', roundness);
+    if (mounted) setState(() { _fontFamily = family; _fontWidth = width; _fontWeight = weight; _fontRoundness = roundness; });
   }
 
   Future<void> _saveTheme(Color c, String? w, double op, double bl) async {
@@ -119,6 +136,18 @@ class _PlayitAppState extends State<PlayitApp> {
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: Colors.transparent,
         colorScheme: ColorScheme.dark(primary: _accent),
+        fontFamily: _fontFamily == 'Slab' ? 'serif' : _fontRoundness > 0.65 ? 'sans-serif-rounded' : _fontFamily == 'Neo' ? 'sans-serif-light' : 'sans-serif',
+        textTheme: ThemeData.dark().textTheme.apply(
+          fontFamily: _fontFamily == 'Slab' ? 'serif' : _fontRoundness > 0.65 ? 'sans-serif-rounded' : _fontFamily == 'Neo' ? 'sans-serif-light' : 'sans-serif',
+          bodyColor: Colors.white, displayColor: Colors.white,
+          fontSizeFactor: 1.0,
+        ).copyWith(
+          bodyLarge: ThemeData.dark().textTheme.bodyLarge?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
+          bodyMedium: ThemeData.dark().textTheme.bodyMedium?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
+          bodySmall: ThemeData.dark().textTheme.bodySmall?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
+          titleLarge: ThemeData.dark().textTheme.titleLarge?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
+          titleMedium: ThemeData.dark().textTheme.titleMedium?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
+        ),
       ),
       home: HomeShell(
         accent: _accent,
@@ -126,6 +155,7 @@ class _PlayitAppState extends State<PlayitApp> {
         opacity: _opacity,
         blur: _blur,
         onSaveTheme: _saveTheme,
+        onSaveFont: _saveFont,
       ),
     );
   }
@@ -137,6 +167,7 @@ class HomeShell extends StatefulWidget {
   final double opacity;
   final double blur;
   final Function(Color, String?, double, double) onSaveTheme;
+  final Function(String, double, double, double) onSaveFont;
 
   const HomeShell({
     super.key,
@@ -145,6 +176,7 @@ class HomeShell extends StatefulWidget {
     required this.opacity,
     required this.blur,
     required this.onSaveTheme,
+    required this.onSaveFont,
   });
 
   @override
@@ -191,7 +223,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       final now = DateTime.now();
       if (now.difference(_lastResumeScan) > const Duration(minutes: 2)) {
         _lastResumeScan = now;
-        _initScan();
+        // Android may report resumed before the Activity is attached to plugins.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          Future<void>.delayed(const Duration(milliseconds: 700), () {
+            if (mounted && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _initScan();
+          });
+        });
       }
     }
   }
@@ -217,7 +254,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (mounted) {
         setState(() => _loading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Media scan failed. Pull down to retry. ($e)')),
+          SnackBar(content: Text('Media scan failed. Pull down to retry. ($e)'), duration: const Duration(seconds: 1)),
         );
       }
     } finally {
@@ -243,6 +280,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
 
     if (Platform.isAndroid) {
+      // Do not request permissions during a background/resume race. Existing grants
+      // are checked first; the user can explicitly grant missing permissions.
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+      }
+      if (!mounted || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
       await [Permission.videos, Permission.audio, Permission.storage].request().timeout(const Duration(seconds: 25));
       if (!await Permission.manageExternalStorage.isGranted) {
         await Permission.manageExternalStorage.request().timeout(const Duration(seconds: 25));
@@ -397,7 +440,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     });
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: const Text('Moved to Recycle Bin'), backgroundColor: widget.accent),
+        SnackBar(content: const Text('Moved to Recycle Bin'), backgroundColor: widget.accent, duration: const Duration(seconds: 1)),
       );
     }
   }
@@ -645,14 +688,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             _selectedIds.clear();
                           }),
                           children: [
-                            _buildMediaTab(true),
-                            _buildMediaTab(false),
+                            KeyedSubtree(key: const ValueKey('video_root_tab'), child: _buildMediaTab(true)),
+                            KeyedSubtree(key: const ValueKey('music_root_tab'), child: _buildMediaTab(false)),
                             MeTabScreen(
                               accent: widget.accent,
                               wall: widget.wallpaper,
                               op: widget.opacity,
                               bl: widget.blur,
                               onSaveTheme: widget.onSaveTheme,
+                              onSaveFont: widget.onSaveFont,
                               onRefresh: _initScan,
                             ),
                           ],
@@ -685,15 +729,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       children: [
         Row(
           children: [
-            _subTabBtn(isVid ? 'Video' : 'All Songs', 0, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
-            _subTabBtn('Playlist', 1, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
-            _subTabBtn('Folder', 2, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
+            _subTabBtn(isVid ? 'Video' : 'All Songs', 0, sub, (v) { if (isVid) { _videoSubTab = v; } else { _musicSubTab = v; } setState(() {}); subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut); }),
+            _subTabBtn('Playlist', 1, sub, (v) { if (isVid) { _videoSubTab = v; } else { _musicSubTab = v; } setState(() {}); subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut); }),
+            _subTabBtn('Folder', 2, sub, (v) { if (isVid) { _videoSubTab = v; } else { _musicSubTab = v; } setState(() {}); subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut); }),
           ],
         ),
         const SizedBox(height: 6),
         Expanded(
           child: PageView(
-            key: ValueKey(isVid ? 'video_sub_pages' : 'music_sub_pages'),
+            key: PageStorageKey<String>(isVid ? 'video_sub_pages_v2' : 'music_sub_pages_v2'),
             controller: subCtrl,
             onPageChanged: (v) => setState(() {
               if (isVid) {
@@ -986,7 +1030,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                   .toList();
                               if (pls.isEmpty) {
                                 if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Create a playlist first in Playlist tab')));
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Create a playlist first in Playlist tab'), duration: Duration(seconds: 1)));
                                 }
                                 return;
                               }
@@ -1010,7 +1054,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                       if (pCtx.mounted) Navigator.pop(pCtx);
                                       if (mounted) {
                                         setState(() {});
-                                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${pls[idx]}'), backgroundColor: widget.accent));
+                                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${pls[idx]}'), backgroundColor: widget.accent, duration: const Duration(seconds: 1)));
                                       }
                                     },
                                   ),
@@ -1082,7 +1126,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       margin: const EdgeInsets.fromLTRB(26, 4, 26, 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E221D).withValues(alpha: 0.94),
+        color: const Color(0xFF000000).withValues(alpha: 0.94),
         borderRadius: BorderRadius.circular(36),
         border: Border.all(color: Colors.white12),
         boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 12, offset: Offset(0, 4))],
@@ -1451,7 +1495,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
       _selectionMode = false;
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: const Text('Selected files moved to Recycle Bin'), backgroundColor: widget.accent),
+      SnackBar(content: const Text('Selected files moved to Recycle Bin'), backgroundColor: widget.accent, duration: const Duration(seconds: 1)),
     );
   }
 

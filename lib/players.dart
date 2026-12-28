@@ -1102,6 +1102,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   late VideoController _videoCtrl;
   late int _idx;
   final TransformationController _zoomController = TransformationController();
+  Matrix4? _scaleStartMatrix;
+  double _lastScale = 1.0;
   bool _showControls = true;
   bool _isLocked = false;
   bool _isLandscape = false;
@@ -1324,7 +1326,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   void _showToast(String msg) {
     _toastTimer?.cancel();
     setState(() => _toastMsg = msg);
-    _toastTimer = Timer(const Duration(seconds: 2), () {
+    _toastTimer = Timer(const Duration(seconds: 1), () {
       if (mounted) setState(() => _toastMsg = null);
     });
   }
@@ -2130,6 +2132,20 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       backgroundColor: Colors.black,
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onScaleStart: (details) {
+          if (_isLocked) return;
+          _scaleStartMatrix = _zoomController.value.clone();
+          _lastScale = 1.0;
+        },
+        onScaleUpdate: (details) {
+          if (_isLocked || details.pointerCount < 2 || _scaleStartMatrix == null) return;
+          final nextScale = details.scale.clamp(1.0, 4.0).toDouble();
+          final factor = nextScale / _lastScale;
+          _lastScale = nextScale;
+          final current = _zoomController.value.clone()..scale(factor);
+          _zoomController.value = current;
+        },
+        onScaleEnd: (_) { _scaleStartMatrix = null; _lastScale = 1.0; },
         onTap: () {
           // In lock mode, taps only reveal/hide the separate unlock button.
           // Normal playback controls remain disabled until the lock button is tapped.
@@ -2572,7 +2588,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   void _showToast(String msg) {
     _toastTimer?.cancel();
     setState(() => _toastMsg = msg);
-    _toastTimer = Timer(const Duration(seconds: 2), () {
+    _toastTimer = Timer(const Duration(seconds: 1), () {
       if (mounted) setState(() => _toastMsg = null);
     });
   }
@@ -2780,9 +2796,28 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                               ),
                               onPressed: _openEqualizer,
                             ),
-                            IconButton(
-                              icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMode > 0 ? widget.accent : Colors.white70, size: 26),
-                              onPressed: _openSleepTimer,
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMode > 0 ? widget.accent : Colors.white70, size: 26),
+                                  onPressed: _openSleepTimer,
+                                ),
+                                ValueListenableBuilder<int>(
+                                  valueListenable: GlobalAudio.sleepRemainingSec,
+                                  builder: (_, seconds, __) {
+                                    if (seconds <= 0) return const SizedBox.shrink();
+                                    final h = seconds ~/ 3600;
+                                    final m = (seconds % 3600) ~/ 60;
+                                    final sec = seconds % 60;
+                                    final label = h > 0
+                                        ? '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}'
+                                        : '${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
+                                    return Text(label, style: TextStyle(color: widget.accent, fontSize: 10, fontWeight: FontWeight.w600));
+                                  },
+                                ),
+                              ],
                             ),
                           ],
                         ),

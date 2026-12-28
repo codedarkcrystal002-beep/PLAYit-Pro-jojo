@@ -153,7 +153,7 @@ class PlayitEqualizerController {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF181B15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -300,7 +300,7 @@ class PlayitEqualizerController {
                       const Text('Reverb', style: TextStyle(color: Colors.white70, fontSize: 14)),
                       DropdownButton<int>(
                         value: reverbIndex,
-                        dropdownColor: const Color(0xFF22271E),
+                        dropdownColor: const Color(0xCC000000),
                         underline: const SizedBox.shrink(),
                         items: List.generate(
                           reverbNames.length,
@@ -493,7 +493,7 @@ class PlayitVideoEqualizerController {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF181B15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -625,7 +625,7 @@ class PlayitVideoEqualizerController {
                       const Text('Reverb', style: TextStyle(color: Colors.white70, fontSize: 14)),
                       DropdownButton<int>(
                         value: reverbIndex,
-                        dropdownColor: const Color(0xFF22271E),
+                        dropdownColor: const Color(0xCC000000),
                         underline: const SizedBox.shrink(),
                         items: List.generate(
                           reverbNames.length,
@@ -1097,7 +1097,7 @@ class SwipeVideoPlayer extends StatefulWidget {
   State<SwipeVideoPlayer> createState() => _SwipeVideoPlayerState();
 }
 
-class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
+class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBindingObserver {
   late Player _player;
   late VideoController _videoCtrl;
   late int _idx;
@@ -1143,6 +1143,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _idx = widget.initialIndex;
     _localFavIds = Set<String>.from(widget.favIds);
     _player = Player();
@@ -1162,6 +1163,23 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _initDeviceHardware();
     _loadVideo(_idx);
     _setControlsVisible(true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      // Release the app-only override as soon as Android takes focus, so the
+      // system brightness slider in Quick Settings remains available.
+      unawaited(ScreenBrightness().resetApplicationScreenBrightness().catchError((_) {}));
+    } else if (state == AppLifecycleState.resumed) {
+      Future<void>.delayed(const Duration(milliseconds: 450), () async {
+        if (!mounted) return;
+        try {
+          final systemValue = await ScreenBrightness().system;
+          if (mounted) setState(() { _brightness = systemValue; _brightnessBeforeNightMode = systemValue; });
+        } catch (_) {}
+      });
+    }
   }
 
   Future<void> _restoreOriginalVideoAudio() async {
@@ -1277,7 +1295,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
   Future<void> _initDeviceHardware() async {
     try {
-      _brightness = await ScreenBrightness().application;
+      _brightness = await ScreenBrightness().system;
       _brightnessBeforeNightMode = _brightness;
     } catch (_) {}
     try {
@@ -1419,7 +1437,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF181B15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1481,7 +1499,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF1A1E15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1606,7 +1624,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF1A1E15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (stCtx, setModal) => SafeArea(
@@ -1714,7 +1732,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   void _openVideoTimerSheet() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1A1E15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -1830,7 +1848,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF181B15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) => StatefulBuilder(
         builder: (stCtx, setModal) => SafeArea(
@@ -2082,7 +2100,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   void _openSpeedSheet() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1A1E15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -2110,6 +2128,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(ScreenBrightness().resetApplicationScreenBrightness().catchError((_) {}));
     _hideTimer?.cancel();
     _toastTimer?.cancel();
     _vidSleepTimer?.cancel();
@@ -2139,11 +2159,19 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
         },
         onScaleUpdate: (details) {
           if (_isLocked || details.pointerCount < 2 || _scaleStartMatrix == null) return;
-          final nextScale = details.scale.clamp(1.0, 4.0).toDouble();
-          final factor = nextScale / _lastScale;
-          _lastScale = nextScale;
-          final current = _zoomController.value.clone()..scale(factor);
-          _zoomController.value = current;
+          final current = _zoomController.value.clone();
+          final currentScale = current.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
+          final rawFactor = details.scale / _lastScale;
+          final targetScale = (currentScale * rawFactor).clamp(1.0, 4.0).toDouble();
+          final factor = targetScale / currentScale;
+          _lastScale = details.scale;
+          if (targetScale <= 1.001) {
+            _zoomController.value = Matrix4.identity();
+          } else {
+            current.translate(details.focalPointDelta.dx, details.focalPointDelta.dy);
+            current.scale(factor);
+            _zoomController.value = current;
+          }
         },
         onScaleEnd: (_) { _scaleStartMatrix = null; _lastScale = 1.0; },
         onTap: () {
@@ -2233,14 +2261,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
               child: Stack(
                 fit: StackFit.passthrough,
                 children: [
-                  InteractiveViewer(
-                    transformationController: _zoomController,
-                    minScale: 1.0,
-                    maxScale: 4.0,
-                    panEnabled: true,
-                    scaleEnabled: true,
-                    boundaryMargin: const EdgeInsets.all(80),
-                    clipBehavior: Clip.none,
+                  AnimatedBuilder(
+                    animation: _zoomController,
+                    builder: (_, child) => Transform(
+                      alignment: Alignment.center,
+                      transform: _zoomController.value,
+                      child: child,
+                    ),
                     child: Video(
                       controller: _videoCtrl,
                       fit: _fit,
@@ -2267,14 +2294,14 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                   style: const TextStyle(
                     fontSize: 16,
                     color: Colors.white,
-                    backgroundColor: Colors.black54,
+                    backgroundColor: const Color(0xCC000000),
                   ),
                 ),
               ),
             if (_isSwipeSeeking)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(14)),
+                decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(14)),
                 child: Text(
                   '${_fmt(_swipePreviewPosition)}  [${_swipePreviewPosition >= _swipeBasePosition ? '+' : '-'}${_fmt((_swipePreviewPosition - _swipeBasePosition).abs())}]',
                   style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
@@ -2283,7 +2310,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
             if (_gestureText != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(14)),
+                decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(14)),
                 child: Text(
                   _gestureText!,
                   style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
@@ -2294,7 +2321,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                 top: 72,
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(20)),
+                  decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(20)),
                   child: Text(_toastMsg!, style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold)),
                 ),
               ),
@@ -2307,7 +2334,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                 bottom: 0,
                 child: Center(
                   child: Material(
-                    color: Colors.black54,
+                    color: const Color(0xCC000000),
                     borderRadius: BorderRadius.circular(30),
                     child: IconButton(
                       tooltip: 'Unlock',
@@ -2329,7 +2356,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                 bottom: 0,
                 child: Center(
                   child: Material(
-                    color: Colors.black54,
+                    color: const Color(0xCC000000),
                     borderRadius: BorderRadius.circular(30),
                     child: IconButton(
                       tooltip: 'Screen Capture',
@@ -2351,7 +2378,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Colors.black87, Colors.transparent],
+                      colors: [const Color(0xCC000000), Colors.transparent],
                     ),
                   ),
                   child: Row(
@@ -2458,7 +2485,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     gradient: LinearGradient(
                       begin: Alignment.bottomCenter,
                       end: Alignment.topCenter,
-                      colors: [Colors.black87, Colors.transparent],
+                      colors: [const Color(0xCC000000), Colors.transparent],
                     ),
                   ),
                   child: Column(
@@ -2610,7 +2637,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   void _openSleepTimer() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1A1E15),
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -2699,7 +2726,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
 
         return Container(
           decoration: BoxDecoration(
-            color: const Color(0xFF141810),
+            color: const Color(0xCC000000),
             image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
           ),
           child: BackdropFilter(
@@ -2919,7 +2946,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       top: 20,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(20)),
+                        decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(20)),
                         child: Text(_toastMsg!, style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold)),
                       ),
                     ),

@@ -73,6 +73,16 @@ jobs:
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           text = manifest.read_text()
+          # Set the user-visible Android launcher/app name without changing the
+          # application ID or internal Flutter package name.
+          app_match = re.search(r"<application\b[^>]*>", text)
+          if app_match:
+              app_tag = app_match.group(0)
+              if re.search(r'android:label="[^"]*"', app_tag):
+                  app_tag = re.sub(r'android:label="[^"]*"', 'android:label="プレイイット プロ"', app_tag, count=1)
+              else:
+                  app_tag = app_tag[:-1] + ' android:label="プレイイット プロ">'
+              text = text[:app_match.start()] + app_tag + text[app_match.end():]
           permissions = (
               '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'

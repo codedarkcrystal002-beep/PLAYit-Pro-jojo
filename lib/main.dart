@@ -151,7 +151,7 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _navIndex = 0;
   int _videoSubTab = 0;
   int _musicSubTab = 0;
@@ -170,15 +170,67 @@ class _HomeShellState extends State<HomeShell> {
   bool _sortAsc = true;
   bool _loading = true;
   bool _permDenied = false;
+  bool _scanInProgress = false;
+  bool _scanRequested = false;
+  DateTime _lastResumeScan = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = <String>{};
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastResumeScan = DateTime.now();
     GlobalAudio.initListener();
     _initScan();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final now = DateTime.now();
+      if (now.difference(_lastResumeScan) > const Duration(minutes: 2)) {
+        _lastResumeScan = now;
+        _initScan();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _mainPageCtrl.dispose();
+    _vidSubCtrl.dispose();
+    _audSubCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _initScan() async {
+    if (_scanInProgress) {
+      _scanRequested = true;
+      return;
+    }
+    _scanInProgress = true;
+    try {
+      await _performScan();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Media scan failed. Pull down to retry. ($e)')),
+        );
+      }
+    } finally {
+      _scanInProgress = false;
+      if (mounted && _loading) setState(() => _loading = false);
+      if (_scanRequested && mounted) {
+        _scanRequested = false;
+        unawaited(_initScan());
+      }
+    }
+  }
+
+  Future<void> _performScan() async {
     if (_videos.isEmpty && _audios.isEmpty) setState(() => _loading = true);
     
     final p = await SharedPreferences.getInstance();
@@ -191,16 +243,16 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     if (Platform.isAndroid) {
-      await [Permission.videos, Permission.audio, Permission.storage].request();
+      await [Permission.videos, Permission.audio, Permission.storage].request().timeout(const Duration(seconds: 25));
       if (!await Permission.manageExternalStorage.isGranted) {
-        await Permission.manageExternalStorage.request();
+        await Permission.manageExternalStorage.request().timeout(const Duration(seconds: 25));
       }
       if (!await Permission.ignoreBatteryOptimizations.isGranted) {
-        await Permission.ignoreBatteryOptimizations.request();
+        await Permission.ignoreBatteryOptimizations.request().timeout(const Duration(seconds: 25));
       }
     }
 
-    final ps = await PhotoManager.requestPermissionExtend();
+    final ps = await PhotoManager.requestPermissionExtend().timeout(const Duration(seconds: 25));
     if (!ps.isAuth && !ps.hasAccess) {
       setState(() {
         _permDenied = true;
@@ -209,20 +261,20 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
 
-    final vPaths = await PhotoManager.getAssetPathList(type: RequestType.video);
-    final aPaths = await PhotoManager.getAssetPathList(type: RequestType.audio);
-    final vAll = await PhotoManager.getAssetPathList(type: RequestType.video, onlyAll: true);
-    final aAll = await PhotoManager.getAssetPathList(type: RequestType.audio, onlyAll: true);
+    final vPaths = await PhotoManager.getAssetPathList(type: RequestType.video).timeout(const Duration(seconds: 25));
+    final aPaths = await PhotoManager.getAssetPathList(type: RequestType.audio).timeout(const Duration(seconds: 25));
+    final vAll = await PhotoManager.getAssetPathList(type: RequestType.video, onlyAll: true).timeout(const Duration(seconds: 25));
+    final aAll = await PhotoManager.getAssetPathList(type: RequestType.audio, onlyAll: true).timeout(const Duration(seconds: 25));
 
     List<AssetEntity> vids = [];
     List<AssetEntity> auds = [];
     if (vAll.isNotEmpty) {
-      final total = await vAll.first.assetCountAsync;
-      if (total > 0) vids = await vAll.first.getAssetListRange(start: 0, end: total);
+      final total = await vAll.first.assetCountAsync.timeout(const Duration(seconds: 25));
+      if (total > 0) vids = await vAll.first.getAssetListRange(start: 0, end: total).timeout(const Duration(seconds: 45));
     }
     if (aAll.isNotEmpty) {
-      final total = await aAll.first.assetCountAsync;
-      if (total > 0) auds = await aAll.first.getAssetListRange(start: 0, end: total);
+      final total = await aAll.first.assetCountAsync.timeout(const Duration(seconds: 25));
+      if (total > 0) auds = await aAll.first.getAssetListRange(start: 0, end: total).timeout(const Duration(seconds: 45));
     }
 
     vids = vids.where((e) => !_hiddenIds.contains(e.id)).toList();
@@ -230,11 +282,11 @@ class _HomeShellState extends State<HomeShell> {
 
     final nonEmptyVids = <AssetPathEntity>[];
     for (final f in vPaths) {
-      if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyVids.add(f);
+      if (!f.isAll && (await f.assetCountAsync.timeout(const Duration(seconds: 20))) > 0) nonEmptyVids.add(f);
     }
     final nonEmptyAuds = <AssetPathEntity>[];
     for (final f in aPaths) {
-      if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyAuds.add(f);
+      if (!f.isAll && (await f.assetCountAsync.timeout(const Duration(seconds: 20))) > 0) nonEmptyAuds.add(f);
     }
 
     setState(() {
@@ -347,6 +399,45 @@ class _HomeShellState extends State<HomeShell> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: const Text('Moved to Recycle Bin'), backgroundColor: widget.accent),
       );
+    }
+  }
+
+  void _toggleSelected(AssetEntity item) {
+    setState(() {
+      _selectionMode = true;
+      if (_selectedIds.contains(item.id)) {
+        _selectedIds.remove(item.id);
+        if (_selectedIds.isEmpty) _selectionMode = false;
+      } else {
+        _selectedIds.add(item.id);
+      }
+    });
+  }
+
+  void _selectAllCurrent() {
+    final items = _navIndex == 0 ? _videos : _audios;
+    setState(() {
+      _selectionMode = true;
+      _selectedIds
+        ..clear()
+        ..addAll(items.map((e) => e.id));
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    final isVid = _navIndex == 0;
+    final items = List<AssetEntity>.from(isVid ? _videos : _audios)
+        .where((item) => _selectedIds.contains(item.id))
+        .toList();
+    if (items.isEmpty) return;
+    for (final item in items) {
+      await _moveToRecycleBin(item, isVid);
+    }
+    if (mounted) {
+      setState(() {
+        _selectedIds.clear();
+        _selectionMode = false;
+      });
     }
   }
 
@@ -480,7 +571,7 @@ class _HomeShellState extends State<HomeShell> {
             backgroundColor: Colors.transparent,
             elevation: 0,
             title: Text(
-              'PLAYit',
+              'プレイイット プロ',
               style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 23),
             ),
             actions: [
@@ -493,6 +584,33 @@ class _HomeShellState extends State<HomeShell> {
                 IconButton(
                   icon: Icon(_isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white),
                   onPressed: () => setState(() => _isGrid = !_isGrid),
+                ),
+              if (_navIndex != 2 && ((_navIndex == 0 && _videoSubTab == 0) ||
+                  (_navIndex == 1 && _musicSubTab == 0)))
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert, color: Colors.white),
+                  color: Colors.black,
+                  onSelected: (value) async {
+                    if (value == 'multi') {
+                      setState(() {
+                        _selectionMode = !_selectionMode;
+                        _selectedIds.clear();
+                      });
+                    } else if (value == 'all') {
+                      _selectAllCurrent();
+                    } else if (value == 'delete') {
+                      await _deleteSelected();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'multi', child: Text(_selectionMode ? 'Exit Multi Select' : 'Multi Select')),
+                    const PopupMenuItem(value: 'all', child: Text('Select All')),
+                    PopupMenuItem(
+                      value: 'delete',
+                      enabled: _selectedIds.isNotEmpty,
+                      child: Text('Delete Selected (${_selectedIds.length})', style: const TextStyle(color: Colors.redAccent)),
+                    ),
+                  ],
                 ),
             ],
           ),
@@ -519,8 +637,13 @@ class _HomeShellState extends State<HomeShell> {
                   : _loading
                       ? Center(child: CircularProgressIndicator(color: widget.accent))
                       : PageView(
+                          key: const PageStorageKey<String>('main_nav_pages'),
                           controller: _mainPageCtrl,
-                          onPageChanged: (i) => setState(() => _navIndex = i),
+                          onPageChanged: (i) => setState(() {
+                            _navIndex = i;
+                            _selectionMode = false;
+                            _selectedIds.clear();
+                          }),
                           children: [
                             _buildMediaTab(true),
                             _buildMediaTab(false),
@@ -570,8 +693,19 @@ class _HomeShellState extends State<HomeShell> {
         const SizedBox(height: 6),
         Expanded(
           child: PageView(
+            key: ValueKey(isVid ? 'video_sub_pages' : 'music_sub_pages'),
             controller: subCtrl,
-            onPageChanged: (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v),
+            onPageChanged: (v) => setState(() {
+              if (isVid) {
+                _videoSubTab = v;
+              } else {
+                _musicSubTab = v;
+              }
+              if (v == 1) {
+                _selectionMode = false;
+                _selectedIds.clear();
+              }
+            }),
             children: [
               _buildMediaList(isVid ? _videos : _audios, isVid),
               PlaylistTabView(
@@ -672,7 +806,13 @@ class _HomeShellState extends State<HomeShell> {
         itemBuilder: (_, i) {
           final item = items[i];
           return GestureDetector(
-            onTap: () => Navigator.push(
+            onLongPress: () => _toggleSelected(item),
+            onTap: () {
+              if (_selectionMode) {
+                _toggleSelected(item);
+                return;
+              }
+              Navigator.push(
               context,
               MaterialPageRoute(
                 builder: (_) => SwipeVideoPlayer(
@@ -683,13 +823,24 @@ class _HomeShellState extends State<HomeShell> {
                   onToggleFav: _toggleFav,
                 ),
               ),
-            ),
+              );
+            },
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
                   AssetThumbWidget(asset: item, width: 320, height: 220),
+                  if (_selectionMode)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Checkbox(
+                        value: _selectedIds.contains(item.id),
+                        activeColor: widget.accent,
+                        onChanged: (_) => _toggleSelected(item),
+                      ),
+                    ),
                   Positioned(
                     bottom: 0,
                     left: 0,
@@ -729,7 +880,13 @@ class _HomeShellState extends State<HomeShell> {
             builder: (_, playingSong, __) {
               final bool isPlayingThisSong = !isVid && playingSong?.id == item.id;
               return ListTile(
-                leading: isVid
+                leading: _selectionMode
+                    ? Checkbox(
+                        value: _selectedIds.contains(item.id),
+                        activeColor: widget.accent,
+                        onChanged: (_) => _toggleSelected(item),
+                      )
+                    : isVid
                     ? SizedBox(
                         width: 112,
                         height: 64,
@@ -874,7 +1031,12 @@ class _HomeShellState extends State<HomeShell> {
                     );
                   },
                 ),
+                onLongPress: () => _toggleSelected(item),
                 onTap: () async {
+                  if (_selectionMode) {
+                    _toggleSelected(item);
+                    return;
+                  }
                   if (isVid) {
                     await Navigator.push(
                       context,
@@ -1240,6 +1402,8 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
   List<AssetEntity> _list = [];
   int _sortBy = 1;
   bool _sortAsc = true;
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = <String>{};
 
   @override
   void initState() {
@@ -1254,6 +1418,41 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
       setState(() => _list = raw.where((e) => !widget.hiddenIds.contains(e.id)).toList());
       _applySort();
     }
+  }
+
+  void _toggleFolderSelection(AssetEntity item) {
+    setState(() {
+      _selectionMode = true;
+      if (_selectedIds.contains(item.id)) {
+        _selectedIds.remove(item.id);
+        if (_selectedIds.isEmpty) _selectionMode = false;
+      } else {
+        _selectedIds.add(item.id);
+      }
+    });
+  }
+
+  Future<void> _deleteFolderSelection() async {
+    final prefs = await SharedPreferences.getInstance();
+    final bin = List<String>.from(prefs.getStringList('recycle_bin') ?? <String>[]);
+    final selected = _list.where((e) => _selectedIds.contains(e.id)).toList();
+    for (final item in selected) {
+      final file = await item.originFile ?? await item.file;
+      if (file == null) continue;
+      bin.add('${item.id}|${item.title ?? 'File'}|${file.path}|${widget.isVid ? 'v' : 'a'}|${DateTime.now().millisecondsSinceEpoch}');
+      widget.hiddenIds.add(item.id);
+    }
+    await prefs.setStringList('recycle_bin', bin);
+    await prefs.setStringList('hidden_ids', widget.hiddenIds.toList());
+    if (!mounted) return;
+    setState(() {
+      _list.removeWhere((e) => _selectedIds.contains(e.id));
+      _selectedIds.clear();
+      _selectionMode = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: const Text('Selected files moved to Recycle Bin'), backgroundColor: widget.accent),
+    );
   }
 
   int _naturalCompare(String a, String b) {
@@ -1389,6 +1588,31 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
             actions: [
               IconButton(icon: const Icon(Icons.refresh_rounded, color: Colors.white), onPressed: _load),
               IconButton(icon: const Icon(Icons.swap_vert, color: Colors.white), onPressed: _openFolderSort),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, color: Colors.white),
+                color: Colors.black,
+                onSelected: (value) async {
+                  if (value == 'multi') {
+                    setState(() { _selectionMode = !_selectionMode; _selectedIds.clear(); });
+                  } else if (value == 'all') {
+                    setState(() {
+                      _selectionMode = true;
+                      _selectedIds..clear()..addAll(_list.map((e) => e.id));
+                    });
+                  } else if (value == 'delete') {
+                    await _deleteFolderSelection();
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'multi', child: Text(_selectionMode ? 'Exit Multi Select' : 'Multi Select')),
+                  const PopupMenuItem(value: 'all', child: Text('Select All')),
+                  PopupMenuItem(
+                    value: 'delete',
+                    enabled: _selectedIds.isNotEmpty,
+                    child: Text('Delete Selected (${_selectedIds.length})', style: const TextStyle(color: Colors.redAccent)),
+                  ),
+                ],
+              ),
             ],
           ),
           body: RefreshIndicator(
@@ -1406,7 +1630,13 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                   builder: (_, playingSong, __) {
                     final bool isPlayingThisSong = !widget.isVid && playingSong?.id == item.id;
                     return ListTile(
-                      leading: widget.isVid
+                      leading: _selectionMode
+                          ? Checkbox(
+                              value: _selectedIds.contains(item.id),
+                              activeColor: widget.accent,
+                              onChanged: (_) => _toggleFolderSelection(item),
+                            )
+                          : widget.isVid
                           ? SizedBox(
                               width: 100,
                               height: 58,
@@ -1436,7 +1666,12 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                           fontWeight: isPlayingThisSong ? FontWeight.bold : FontWeight.normal,
                         ),
                       ),
+                      onLongPress: () => _toggleFolderSelection(item),
                       onTap: () {
+                        if (_selectionMode) {
+                          _toggleFolderSelection(item);
+                          return;
+                        }
                         if (widget.isVid) {
                           Navigator.push(
                             context,

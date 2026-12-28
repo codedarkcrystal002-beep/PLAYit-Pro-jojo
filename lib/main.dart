@@ -58,6 +58,34 @@ Future<void> main() async {
   runApp(const PlayitApp());
 }
 
+
+String _resolveAppFontFamily(String family) {
+  switch (family) {
+    case 'Slab': return 'serif';
+    case 'Square': return 'monospace';
+    case 'Neo': return 'sans-serif-light';
+    case 'Grotesk': return 'sans-serif';
+    default: return 'sans-serif';
+  }
+}
+
+TextStyle _fontAdjustedStyle(TextStyle? base, String family, double width, double weight, double roundness) {
+  final resolvedFamily = _resolveAppFontFamily(family);
+  final weightValue = (100 + (weight.clamp(0.0, 1.0) * 800)).round();
+  final fontWeight = FontWeight.values[(1 + (weight.clamp(0.0, 1.0) * 7).round()).clamp(1, 8).toInt()];
+  return (base ?? const TextStyle()).copyWith(
+    fontFamily: resolvedFamily,
+    fontWeight: fontWeight,
+    fontVariations: [
+      FontVariation('wdth', (75 + (width.clamp(-1.0, 1.0) * 25)).clamp(50.0, 100.0).toDouble()),
+      FontVariation('wght', weightValue.toDouble()),
+    ],
+    // A small spacing adjustment makes the roundness control visible without
+    // replacing the selected family with the same generic rounded font.
+    letterSpacing: (roundness.clamp(0.0, 1.0).toDouble() - 0.5) * 0.6,
+  );
+}
+
 class PlayitApp extends StatefulWidget {
   const PlayitApp({super.key});
   @override
@@ -129,25 +157,31 @@ class _PlayitAppState extends State<PlayitApp> {
     }
   }
 
+  ThemeData _buildAppTheme() {
+    final dark = ThemeData.dark();
+    final base = dark.textTheme.apply(
+      fontFamily: _resolveAppFontFamily(_fontFamily), bodyColor: Colors.white, displayColor: Colors.white,
+    );
+    TextStyle? style(TextStyle? value) => _fontAdjustedStyle(value, _fontFamily, _fontWidth, _fontWeight, _fontRoundness);
+    final adjusted = base.copyWith(
+      displayLarge: style(base.displayLarge), displayMedium: style(base.displayMedium), displaySmall: style(base.displaySmall),
+      headlineLarge: style(base.headlineLarge), headlineMedium: style(base.headlineMedium), headlineSmall: style(base.headlineSmall),
+      titleLarge: style(base.titleLarge), titleMedium: style(base.titleMedium), titleSmall: style(base.titleSmall),
+      bodyLarge: style(base.bodyLarge), bodyMedium: style(base.bodyMedium), bodySmall: style(base.bodySmall),
+      labelLarge: style(base.labelLarge), labelMedium: style(base.labelMedium), labelSmall: style(base.labelSmall),
+    );
+    return dark.copyWith(
+      scaffoldBackgroundColor: Colors.transparent,
+      colorScheme: ColorScheme.dark(primary: _accent),
+      textTheme: adjusted,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: Colors.transparent,
-        colorScheme: ColorScheme.dark(primary: _accent),
-        textTheme: ThemeData.dark().textTheme.apply(
-          fontFamily: _fontFamily == 'Slab' ? 'serif' : _fontRoundness > 0.65 ? 'sans-serif-rounded' : _fontFamily == 'Neo' ? 'sans-serif-light' : 'sans-serif',
-          bodyColor: Colors.white, displayColor: Colors.white,
-          fontSizeFactor: 1.0,
-        ).copyWith(
-          bodyLarge: ThemeData.dark().textTheme.bodyLarge?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
-          bodyMedium: ThemeData.dark().textTheme.bodyMedium?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
-          bodySmall: ThemeData.dark().textTheme.bodySmall?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
-          titleLarge: ThemeData.dark().textTheme.titleLarge?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
-          titleMedium: ThemeData.dark().textTheme.titleMedium?.copyWith(letterSpacing: 0, fontVariations: [FontVariation('wdth', 75 + (_fontWidth * 25)), FontVariation('wght', 100 + (_fontWeight * 700))], fontWeight: FontWeight.values[(1 + (_fontWeight * 7).round()).clamp(1, 8).toInt()]),
-        ),
-      ),
+      theme: _buildAppTheme(),
       home: HomeShell(
         accent: _accent,
         wallpaper: _wallpaper,
@@ -203,6 +237,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   bool _permDenied = false;
   bool _scanInProgress = false;
   bool _scanRequested = false;
+  bool _initialPermissionRequestCompleted = false;
   DateTime _lastResumeScan = DateTime.fromMillisecondsSinceEpoch(0);
   bool _selectionMode = false;
   final Set<String> _selectedIds = <String>{};
@@ -278,20 +313,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (path != null && File(path).existsSync()) _songArts[k] = path;
     }
 
-    if (Platform.isAndroid) {
-      // Do not request permissions during a background/resume race. Existing grants
-      // are checked first; the user can explicitly grant missing permissions.
+    if (Platform.isAndroid && !_initialPermissionRequestCompleted) {
+      // Request media permissions only during the first foreground scan. Repeating
+      // PermissionHandler requests after returning from Quick Settings/settings can
+      // race Android's Activity re-attachment and throw Unable to detect current Activity.
       if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-        await Future<void>.delayed(const Duration(milliseconds: 700));
+        await Future<void>.delayed(const Duration(milliseconds: 900));
       }
       if (!mounted || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
       await [Permission.videos, Permission.audio, Permission.storage].request().timeout(const Duration(seconds: 25));
-      if (!await Permission.manageExternalStorage.isGranted) {
-        await Permission.manageExternalStorage.request().timeout(const Duration(seconds: 25));
-      }
-      if (!await Permission.ignoreBatteryOptimizations.isGranted) {
-        await Permission.ignoreBatteryOptimizations.request().timeout(const Duration(seconds: 25));
-      }
+      _initialPermissionRequestCompleted = true;
     }
 
     final ps = await PhotoManager.requestPermissionExtend().timeout(const Duration(seconds: 25));
@@ -486,7 +517,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void _openSortSheet() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => Padding(
@@ -597,7 +628,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Color(0xFF141810), Color(0xFF0A0C08)],
+                colors: [Color(0xCC000000), Color(0xCC000000)],
               ),
             ),
           ),
@@ -681,6 +712,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       : PageView(
                           key: const PageStorageKey<String>('main_nav_pages'),
                           controller: _mainPageCtrl,
+                          // Keep horizontal swipes inside Video/Music sub-tabs;
+                          // main Video/Music/Me switching is handled by the floating pill.
+                          physics: const NeverScrollableScrollPhysics(),
                           onPageChanged: (i) => setState(() {
                             _navIndex = i;
                             _selectionMode = false;
@@ -890,7 +924,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     right: 0,
                     child: Container(
                       padding: const EdgeInsets.all(6),
-                      color: Colors.black54,
+                      color: const Color(0xCC000000),
                       child: Text(
                         item.title ?? 'Video',
                         maxLines: 1,
@@ -945,7 +979,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               right: 4,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)),
+                                decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(4)),
                                 child: Text(dur, style: const TextStyle(fontSize: 10, color: Colors.white)),
                               ),
                             ),
@@ -983,7 +1017,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   onPressed: () {
                     showModalBottomSheet(
                       context: context,
-                      backgroundColor: Colors.black,
+                      backgroundColor: const Color(0xCC000000),
                       builder: (ctx) => Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1036,7 +1070,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               if (!mounted) return;
                               showModalBottomSheet(
                                 context: context,
-                                backgroundColor: Colors.black,
+                                backgroundColor: const Color(0xCC000000),
                                 builder: (pCtx) => ListView.builder(
                                   shrinkWrap: true,
                                   itemCount: pls.length,
@@ -1125,10 +1159,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       margin: const EdgeInsets.fromLTRB(26, 4, 26, 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF000000).withValues(alpha: 0.94),
+        color: const Color(0xCC000000),
         borderRadius: BorderRadius.circular(36),
         border: Border.all(color: Colors.white12),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 12, offset: Offset(0, 4))],
+        boxShadow: const [BoxShadow(color: const Color(0xCC000000), blurRadius: 12, offset: Offset(0, 4))],
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1144,7 +1178,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Widget _navPillItem(int idx, IconData icon, String label) {
     final sel = _navIndex == idx;
     return GestureDetector(
-      onTap: () => _mainPageCtrl.animateToPage(idx, duration: const Duration(milliseconds: 260), curve: Curves.easeOut),
+      onTap: () {
+        if (_navIndex == idx || !_mainPageCtrl.hasClients) return;
+        setState(() { _navIndex = idx; _selectionMode = false; _selectedIds.clear(); });
+        _mainPageCtrl.animateToPage(idx, duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         padding: EdgeInsets.symmetric(horizontal: sel ? 22 : 16, vertical: 10),
@@ -1170,6 +1208,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Widget _buildMiniAudioBar() {
+    // The mini music surface must not overlay the Video list: taps near the
+    // bottom of that list could otherwise open VinylAudioPlayer instead of video.
+    if (_navIndex != 1) return const SizedBox.shrink();
     return ValueListenableBuilder<String?>(
       valueListenable: GlobalAudio.currentTitle,
       builder: (_, title, __) {
@@ -1197,7 +1238,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A1E19).withValues(alpha: 0.95),
+              color: const Color(0xCC000000),
               borderRadius: BorderRadius.circular(30),
               border: Border.all(color: widget.accent.withValues(alpha: 0.45)),
             ),
@@ -1537,7 +1578,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
   void _openFolderSort() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xCC000000),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => Padding(
@@ -1618,7 +1659,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF141810),
+        color: const Color(0xCC000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
@@ -1805,7 +1846,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.black,
+        backgroundColor: const Color(0xCC000000),
         title: const Text('New Playlist'),
         content: TextField(controller: c, decoration: const InputDecoration(hintText: 'Playlist name')),
         actions: [
@@ -1833,7 +1874,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.black,
+        backgroundColor: const Color(0xCC000000),
         title: const Text('Delete playlist?'),
         content: Text('Delete "$name"? Media files will not be deleted.'),
         actions: [
@@ -1943,7 +1984,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   Future<void> _addItems() async {
     await showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xCC000000),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => ListView.builder(
           itemCount: widget.allItems.length,
@@ -1975,7 +2016,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF141810),
+        color: const Color(0xCC000000),
         image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(

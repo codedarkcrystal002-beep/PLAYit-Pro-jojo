@@ -1101,6 +1101,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   late Player _player;
   late VideoController _videoCtrl;
   late int _idx;
+  final TransformationController _zoomController = TransformationController();
   bool _showControls = true;
   bool _isLocked = false;
   bool _isLandscape = false;
@@ -1284,6 +1285,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   }
 
   Future<void> _loadVideo(int i) async {
+    _zoomController.value = Matrix4.identity();
     File? f = widget.file;
     if (widget.videos.isNotEmpty) {
       f = await widget.videos[i].originFile ?? await widget.videos[i].file;
@@ -2115,6 +2117,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     _player.dispose();
+    _zoomController.dispose();
     super.dispose();
   }
 
@@ -2214,10 +2217,19 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
               child: Stack(
                 fit: StackFit.passthrough,
                 children: [
-                  Video(
-                    controller: _videoCtrl,
-                    fit: _fit,
-                    controls: NoVideoControls,
+                  InteractiveViewer(
+                    transformationController: _zoomController,
+                    minScale: 1.0,
+                    maxScale: 4.0,
+                    panEnabled: true,
+                    scaleEnabled: true,
+                    boundaryMargin: const EdgeInsets.all(80),
+                    clipBehavior: Clip.none,
+                    child: Video(
+                      controller: _videoCtrl,
+                      fit: _fit,
+                      controls: NoVideoControls,
+                    ),
                   ),
                   if (_nightMode)
                     const Positioned.fill(

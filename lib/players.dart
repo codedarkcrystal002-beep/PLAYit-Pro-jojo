@@ -14,9 +14,6 @@ import 'package:audio_service/audio_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
-import 'package:google_mlkit_language_id/google_mlkit_language_id.dart';
-import 'package:google_mlkit_translation/google_mlkit_translation.dart';
-import 'package:lipimala/lipimala.dart';
 
 class PlayitEqualizerController {
   static const MethodChannel _fxChannel = MethodChannel('com.playit.pro/audio_fx');
@@ -714,9 +711,6 @@ class GlobalAudio {
   static int index = 0;
   static int playMode = 0; // 0: loop all, 1: loop one, 2: shuffle
   static String? wallPath;
-  // Separate artwork for Android's media notification / lock-screen controls.
-  // Null means follow the app wallpaper automatically.
-  static String? mediaControlWallPath;
   static double opacity = 0.55;
   static double blur = 0.0;
   static bool eqEnabled = false;
@@ -784,12 +778,8 @@ class GlobalAudio {
     if (f == null) return;
 
     Uri? defaultArtUri;
-    final customMediaWall = mediaControlWallPath;
-    final mediaWall = customMediaWall != null && File(customMediaWall).existsSync()
-        ? customMediaWall
-        : wallPath;
-    if (mediaWall != null && File(mediaWall).existsSync()) {
-      defaultArtUri = Uri.file(mediaWall);
+    if (wallPath != null && File(wallPath!).existsSync()) {
+      defaultArtUri = Uri.file(wallPath!);
     }
 
     final sources = <ja.AudioSource>[];
@@ -836,10 +826,7 @@ class GlobalAudio {
     final position = player.position;
 
     Uri? wallpaperArt;
-    final customMediaWall = mediaControlWallPath;
-    final wallpaper = customMediaWall != null && await File(customMediaWall).exists()
-        ? customMediaWall
-        : wallPath;
+    final wallpaper = wallPath;
     if (wallpaper != null && await File(wallpaper).exists()) {
       wallpaperArt = Uri.file(wallpaper);
     }
@@ -900,15 +887,6 @@ class GlobalAudio {
             album: 'PLAYit Pro - Privacy Folder',
             title: title,
             artist: 'PLAYit Pro',
-            artUri: (() {
-              final customMediaWall = mediaControlWallPath;
-              final mediaWall = customMediaWall != null && File(customMediaWall).existsSync()
-                  ? customMediaWall
-                  : wallPath;
-              return mediaWall != null && File(mediaWall).existsSync()
-                  ? Uri.file(mediaWall)
-                  : null;
-            })(),
           ),
         ),
       );
@@ -924,15 +902,23 @@ class GlobalAudio {
 
   static Future<void> stopAndClose() async {
     sleepTimer?.cancel();
+    sleepTimer = null;
     sleepMode = 0;
     sleepRemainingSec.value = 0;
-    // Clear UI state immediately so the mini-player/full-player route does not
-    // remain on a blank frame while the native audio player finishes stopping.
+
+    // Clear the mini-player state first so the UI closes immediately instead
+    // of waiting for the native audio player's stop transition to finish.
     queue = [];
+    index = 0;
     currentSong.value = null;
     currentTitle.value = null;
     isPrivateTrack.value = false;
-    await player.stop();
+
+    try {
+      await player.stop();
+    } catch (error) {
+      debugPrint('PLAYit Pro: audio stop failed: $error');
+    }
   }
 
   static void next() {
@@ -1122,40 +1108,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   late VideoController _videoCtrl;
   late int _idx;
   final TransformationController _zoomController = TransformationController();
-  final Map<int, Offset> _activePointers = <int, Offset>{};
-  double? _lastPinchDistance;
-  double _zoomScale = 1.0;
-
-  void _handlePointerDown(PointerDownEvent event) {
-    _activePointers[event.pointer] = event.localPosition;
-    if (_activePointers.length == 2 && !_isLocked) {
-      final points = _activePointers.values.toList(growable: false);
-      _lastPinchDistance = (points[0] - points[1]).distance;
-      _hideTimer?.cancel();
-    }
-  }
-
-  void _handlePointerMove(PointerMoveEvent event) {
-    if (!_activePointers.containsKey(event.pointer)) return;
-    _activePointers[event.pointer] = event.localPosition;
-    if (_isLocked || _activePointers.length < 2 || _lastPinchDistance == null) return;
-    final points = _activePointers.values.take(2).toList(growable: false);
-    final distance = (points[0] - points[1]).distance;
-    final previousDistance = _lastPinchDistance!;
-    if (previousDistance <= 0 || distance <= 0) return;
-
-    // Apply each pinch movement incrementally. This allows both zoom-in and
-    // zoom-out even after the scale has already reached a previous value.
-    final ratio = distance / previousDistance;
-    _zoomScale = (_zoomScale * ratio).clamp(1.0, 4.0).toDouble();
-    _lastPinchDistance = distance;
-    _zoomController.value = Matrix4.identity()..scale(_zoomScale);
-  }
-
-  void _handlePointerEnd(PointerEvent event) {
-    _activePointers.remove(event.pointer);
-    if (_activePointers.length < 2) _lastPinchDistance = null;
-  }
+  final Map<int, Offset> _zoomPointers = <int, Offset>{};
+  double _pinchStartDistance = 0.0;
+  double _pinchStartScale = 1.0;
+  bool _isPinching = false;
+  bool _pinchGestureInProgress = false;
   bool _showControls = true;
   bool _isLocked = false;
   bool _isLandscape = false;
@@ -1186,10 +1143,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   int _vidSleepMode = 0;
   final List<StreamSubscription> _subsList = [];
   var _subs = [];
-  final List<Map<String, dynamic>> _embeddedCapturedSubs = <Map<String, dynamic>>[];
-  String _lastEmbeddedSubtitle = '';
-
+  
+  
   String _subtitleText = '';
+  bool _hinglishSubtitleEnabled = false;
   String _title = '';
   Set<String> _localFavIds = {};
 
@@ -1200,15 +1157,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     _idx = widget.initialIndex;
     _localFavIds = Set<String>.from(widget.favIds);
     _player = Player();
+    unawaited(_attachEmbeddedSubtitleObserver());
     if (_player.platform is NativePlayer) {
-      final nativePlayer = _player.platform as NativePlayer;
-      // Observe mpv's actual embedded subtitle text property. The Flutter
-      // subtitle rendering stream can be empty on some Android builds even
-      // while libmpv is displaying the selected embedded track.
-      unawaited(nativePlayer.observeProperty('sub-text', (value) async {
-        if (!mounted) return;
-        _captureEmbeddedSubtitle(value);
-      }).catchError((_) {}));
       // Allow mpv to select the device's supported hardware decoder (including 4K paths).
       // Actual maximum resolution and codecs still depend on the Android device and file codec.
       (_player.platform as NativePlayer).setProperty('hwdec', 'auto');
@@ -1274,22 +1224,101 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }
   }
 
-  void _captureEmbeddedSubtitle(String rawText) {
-    final text = rawText.replaceAll(RegExp(r'<[^>]*>'), '').trim();
-    if (text == _lastEmbeddedSubtitle) return;
-    final nowMs = _pos.inMilliseconds;
-    if (_embeddedCapturedSubs.isNotEmpty) {
-      final previous = _embeddedCapturedSubs.last;
-      final previousStart = (previous['start'] as int?) ?? 0;
-      previous['end'] = max(previousStart + 250, nowMs);
+  void _onZoomPointerDown(PointerDownEvent event) {
+    _zoomPointers[event.pointer] = event.localPosition;
+    if (_zoomPointers.length == 2 && !_isLocked) {
+      final points = _zoomPointers.values.toList(growable: false);
+      _pinchStartDistance = (points[0] - points[1]).distance;
+      _pinchStartScale = _zoomController.value.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
+      _isPinching = _pinchStartDistance > 0;
+      _pinchGestureInProgress = _isPinching;
+      _hideTimer?.cancel();
     }
-    _lastEmbeddedSubtitle = text;
-    if (text.isNotEmpty) {
-      _embeddedCapturedSubs.add(<String, dynamic>{
-        'start': nowMs,
-        'end': nowMs + 5000,
-        'text': text,
+  }
+
+  void _onZoomPointerMove(PointerMoveEvent event) {
+    if (!_zoomPointers.containsKey(event.pointer)) return;
+    _zoomPointers[event.pointer] = event.localPosition;
+    if (!_isPinching || _isLocked || _zoomPointers.length < 2 || _pinchStartDistance <= 0) return;
+    final points = _zoomPointers.values.take(2).toList(growable: false);
+    final distance = (points[0] - points[1]).distance;
+    final targetScale = (_pinchStartScale * (distance / _pinchStartDistance)).clamp(1.0, 4.0).toDouble();
+    final matrix = Matrix4.identity();
+    if (targetScale > 1.001) matrix.scale(targetScale);
+    _zoomController.value = matrix;
+  }
+
+  void _onZoomPointerEnd(PointerEvent event) {
+    _zoomPointers.remove(event.pointer);
+    if (_zoomPointers.isEmpty) _pinchGestureInProgress = false;
+    if (_zoomPointers.length < 2) {
+      _isPinching = false;
+      _pinchStartDistance = 0.0;
+      _pinchStartScale = _zoomController.value.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
+    }
+  }
+
+  String _toHinglish(String input) {
+    const consonants = <String, String>{
+      'क':'k','ख':'kh','ग':'g','घ':'gh','ङ':'ng','च':'ch','छ':'chh','ज':'j','झ':'jh','ञ':'ny',
+      'ट':'t','ठ':'th','ड':'d','ढ':'dh','ण':'n','त':'t','थ':'th','द':'d','ध':'dh','न':'n',
+      'प':'p','फ':'ph','ब':'b','भ':'bh','म':'m','य':'y','र':'r','ल':'l','व':'v','श':'sh','ष':'sh','स':'s','ह':'h',
+      'क़':'q','ख़':'kh','ग़':'g','ज़':'z','ड़':'r','ढ़':'rh','फ़':'f','ळ':'l'
+    };
+    const vowels = <String, String>{'अ':'a','आ':'aa','इ':'i','ई':'ee','उ':'u','ऊ':'oo','ऋ':'ri','ए':'e','ऐ':'ai','ओ':'o','औ':'au'};
+    const matras = <String, String>{'ा':'aa','ि':'i','ी':'ee','ु':'u','ू':'oo','ृ':'ri','े':'e','ै':'ai','ो':'o','ौ':'au'};
+    final runes = input.runes.toList();
+    final out = StringBuffer();
+    for (var i = 0; i < runes.length; i++) {
+      final ch = String.fromCharCode(runes[i]);
+      if (consonants.containsKey(ch)) {
+        var syllable = consonants[ch]! + 'a';
+        if (i + 1 < runes.length) {
+          final next = String.fromCharCode(runes[i + 1]);
+          if (matras.containsKey(next)) {
+            syllable = consonants[ch]! + matras[next]!;
+            i++;
+          } else if (next == '्') {
+            syllable = consonants[ch]!;
+            i++;
+          } else if (next.trim().isEmpty || RegExp(r'[,.!?।]').hasMatch(next)) {
+            syllable = consonants[ch]!;
+          }
+        } else {
+          syllable = consonants[ch]!;
+        }
+        out.write(syllable);
+      } else if (vowels.containsKey(ch)) {
+        out.write(vowels[ch]);
+      } else if (ch == 'ं' || ch == 'ँ') {
+        out.write('n');
+      } else if (ch == 'ः') {
+        out.write('h');
+      } else if (ch == '़' || ch == '्') {
+        // Nukta is already reflected in the consonant map; virama is consumed above.
+      } else if (ch == '।') {
+        out.write('.');
+      } else {
+        out.write(ch);
+      }
+    }
+    return out.toString();
+  }
+
+  Future<void> _attachEmbeddedSubtitleObserver() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.observeProperty('sub-text', (value) async {
+        if (!mounted || !_hinglishSubtitleEnabled || _subs.isNotEmpty) return;
+        final raw = value.trim();
+        final converted = raw.isEmpty ? '' : _toHinglish(raw);
+        if (converted != _subtitleText) {
+          setState(() => _subtitleText = converted);
+        }
       });
+    } catch (error) {
+      debugPrint('PLAYit Pro embedded subtitle observer failed: $error');
     }
   }
 
@@ -1303,6 +1332,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         for (final sub in _subs) {
           if (ms >= sub['start'] && ms <= sub['end']) { found = sub['text']; break; }
         }
+        if (found != null && _hinglishSubtitleEnabled) found = _toHinglish(found!);
       }
       final subtitleChanged = (found ?? '') != _subtitleText;
       final now = DateTime.now();
@@ -1313,8 +1343,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       }
     }));
     _subsList.add(_player.stream.subtitle.listen((lines) {
-      if (!mounted) return;
-      _captureEmbeddedSubtitle(lines.isNotEmpty ? lines.first : '');
+      if (!mounted || !_hinglishSubtitleEnabled || _subs.isNotEmpty) return;
+      final raw = lines.where((line) => line.trim().isNotEmpty).join('\n').trim();
+      final converted = raw.isEmpty ? '' : _toHinglish(raw);
+      if (converted != _subtitleText) setState(() => _subtitleText = converted);
     }));
     _subsList.add(_player.stream.duration.listen((d) {
       if (mounted && d > Duration.zero) setState(() => _dur = d);
@@ -1389,9 +1421,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   }
 
   Future<void> _loadVideo(int i) async {
-    _activePointers.clear();
-    _lastPinchDistance = null;
-    _zoomScale = 1.0;
     _zoomController.value = Matrix4.identity();
     File? f = widget.file;
     if (widget.videos.isNotEmpty) {
@@ -1410,9 +1439,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       _pos = Duration.zero;
       _dur = Duration.zero;
       _subs.clear();
-      _embeddedCapturedSubs.clear();
-      _lastEmbeddedSubtitle = '';
       _subtitleText = '';
+      _hinglishSubtitleEnabled = false;
       _audioSyncOffsetSec = 0.0;
     });
     try {
@@ -1512,105 +1540,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
       setState(() {
         _subs = parsed;
-        _embeddedCapturedSubs.clear();
-        _lastEmbeddedSubtitle = '';
         _externalSubtitleName = file.path.split(Platform.pathSeparator).last;
         _subtitleText = '';
       });
       _showToast(parsed.isNotEmpty ? 'Subtitle loaded (${parsed.length} lines)' : 'Subtitle applied');
     } catch (_) {
       _showToast('Failed to load subtitle');
-    }
-  }
-
-  Future<void> _convertSubtitleToHinglish() async {
-    if (_player.platform is NativePlayer) {
-      try {
-        final currentText = await (_player.platform as NativePlayer).getProperty('sub-text');
-        _captureEmbeddedSubtitle(currentText);
-      } catch (_) {}
-    }
-    final sourceSubs = _subs.isNotEmpty ? _subs : _embeddedCapturedSubs;
-    if (sourceSubs.isEmpty) {
-      _showToast('Play from the beginning with embedded subtitles enabled to capture text');
-      return;
-    }
-    final sourceLines = sourceSubs.map((e) => (e['text'] ?? '').toString()).where((e) => e.trim().isNotEmpty).toList();
-    if (sourceLines.isEmpty) {
-      _showToast('No subtitle text found');
-      return;
-    }
-
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        backgroundColor: Color(0xFF171717),
-        content: Row(
-          children: [
-            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-            SizedBox(width: 16),
-            Expanded(child: Text('Converting subtitles to Hinglish...', style: TextStyle(color: Colors.white))),
-          ],
-        ),
-      ),
-    );
-
-    LanguageIdentifier? identifier;
-    OnDeviceTranslator? translator;
-    try {
-      final sample = sourceLines.take(30).join(' ');
-      identifier = LanguageIdentifier(confidenceThreshold: 0.35);
-      final detectedCode = await identifier.identifyLanguage(sample);
-      if (detectedCode == 'und' || detectedCode.trim().isEmpty) {
-        throw Exception('Could not detect subtitle language');
-      }
-      final baseCode = detectedCode.split('-').first;
-      final sourceLanguage = TranslateLanguage.values.firstWhere(
-        (language) => language.bcpCode == detectedCode || language.bcpCode == baseCode,
-        orElse: () => throw Exception('This subtitle language is not supported for translation'),
-      );
-
-      final convertedByText = <String, String>{};
-      if (sourceLanguage != TranslateLanguage.hindi) {
-        translator = OnDeviceTranslator(
-          sourceLanguage: sourceLanguage,
-          targetLanguage: TranslateLanguage.hindi,
-        );
-      }
-
-      for (final line in sourceLines) {
-        if (convertedByText.containsKey(line)) continue;
-        final hindiText = translator == null ? line : await translator.translateText(line);
-        convertedByText[line] = hindiText.toPlainEnglishFromDevanagari();
-      }
-
-      final convertedSubs = sourceSubs.map((entry) {
-        final copy = Map<String, dynamic>.from(entry as Map);
-        final originalText = (copy['text'] ?? '').toString();
-        copy['text'] = convertedByText[originalText] ?? originalText;
-        return copy;
-      }).toList();
-
-      if (!mounted) return;
-      try { await _player.setSubtitleTrack(SubtitleTrack.no()); } catch (_) {}
-      if (!mounted) return;
-      setState(() {
-        _subs = convertedSubs;
-        _externalSubtitleName ??= 'Embedded subtitles (Hinglish)';
-        _subtitleText = '';
-      });
-      Navigator.of(context, rootNavigator: true).pop();
-      _showToast('Captured subtitles converted to Hinglish');
-    } catch (e) {
-      if (mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
-        final message = e.toString().replaceFirst('Exception: ', '');
-        _showToast(message.length > 42 ? 'Subtitle conversion failed' : message);
-      }
-    } finally {
-      await translator?.close();
-      await identifier?.close();
     }
   }
 
@@ -1728,10 +1663,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       onTap: () {
                         setState(() {
                           _subs.clear();
-                          _embeddedCapturedSubs.clear();
-                          _lastEmbeddedSubtitle = '';
                           _subtitleText = '';
                           _externalSubtitleName = null;
+                          _hinglishSubtitleEnabled = false;
                         });
                         _player.setSubtitleTrack(SubtitleTrack.no());
                         if (_player.platform is NativePlayer) {
@@ -1750,26 +1684,25 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       trailing: _player.state.track.subtitle.id == track.id
                           ? Icon(Icons.check_circle, color: widget.accent)
                           : null,
-                      onTap: () async {
+                      onTap: () {
                         setState(() {
                           _subs.clear();
-                          _embeddedCapturedSubs.clear();
-                          _lastEmbeddedSubtitle = '';
                           _subtitleText = '';
                           _externalSubtitleName = null;
+                          _hinglishSubtitleEnabled = false;
                         });
-                        await _player.setSubtitleTrack(track);
+                        _player.setSubtitleTrack(track);
                         if (_player.platform is NativePlayer) {
-                          await (_player.platform as NativePlayer).setProperty('sub-visibility', 'yes');
+                          (_player.platform as NativePlayer).setProperty('sub-visibility', 'yes');
                         }
-                        if (mounted) Navigator.pop(ctx);
+                        Navigator.pop(ctx);
                       },
                     )),
                     if (_externalSubtitleName != null)
                       ListTile(
                         dense: true,
                         title: Text(_externalSubtitleName!, style: const TextStyle(color: Colors.white)),
-                        subtitle: Text(_externalSubtitleName!.startsWith('Embedded') ? 'Converted embedded subtitle' : 'External subtitle', style: const TextStyle(color: Colors.white54)),
+                        subtitle: const Text('External subtitle', style: TextStyle(color: Colors.white54)),
                         trailing: Icon(Icons.check_circle, color: widget.accent),
                         onTap: () {
                           _player.setSubtitleTrack(SubtitleTrack.no());
@@ -1778,19 +1711,25 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       ),
                     ListTile(
                       dense: true,
-                      leading: Icon(Icons.translate_rounded, color: widget.accent),
-                      title: const Text('Convert to Hinglish', style: TextStyle(color: Colors.white)),
-                      subtitle: Text(
-                        _externalSubtitleName == null
-                            ? (_embeddedCapturedSubs.isEmpty
-                                ? 'Play from the beginning to capture embedded lines'
-                                : '${_embeddedCapturedSubs.length} embedded lines captured; convert to Hinglish')
-                            : 'Translate to Hindi and show in Roman script',
-                        style: const TextStyle(color: Colors.white54, fontSize: 11),
-                      ),
-                      onTap: () {
+                      title: const Text('Convert subtitles to Hinglish', style: TextStyle(color: Colors.white)),
+                      subtitle: const Text('Show Hindi subtitles in Roman letters', style: TextStyle(color: Colors.white54)),
+                      trailing: Icon(Icons.translate_rounded, color: widget.accent),
+                      onTap: () async {
+                        setState(() {
+                          _hinglishSubtitleEnabled = true;
+                          _subtitleText = '';
+                        });
+                        if (_subs.isEmpty && _player.state.track.subtitle.id == 'no') {
+                          final tracks = _player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+                          if (tracks.isNotEmpty) await _player.setSubtitleTrack(tracks.first);
+                        }
+                        if (_player.platform is NativePlayer) {
+                          // mpv keeps decoding selected text subtitles even when native rendering is hidden.
+                          // Its sub-text property remains readable, so the Roman-Hindi Flutter overlay is shown instead.
+                          (_player.platform as NativePlayer).setProperty('sub-visibility', 'no');
+                        }
                         Navigator.pop(ctx);
-                        _convertSubtitleToHinglish();
+                        _showToast('Hinglish conversion enabled');
                       },
                     ),
                     ListTile(
@@ -2355,10 +2294,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       backgroundColor: Colors.black,
       body: Listener(
         behavior: HitTestBehavior.opaque,
-        onPointerDown: _handlePointerDown,
-        onPointerMove: _handlePointerMove,
-        onPointerUp: _handlePointerEnd,
-        onPointerCancel: _handlePointerEnd,
+        onPointerDown: _onZoomPointerDown,
+        onPointerMove: _onZoomPointerMove,
+        onPointerUp: _onZoomPointerEnd,
+        onPointerCancel: _onZoomPointerEnd,
         child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
@@ -2367,7 +2306,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
           _setControlsVisible(!_showControls);
         },
         onHorizontalDragStart: (d) {
-          if (_isLocked || _dur <= Duration.zero) return;
+          if (_isLocked || _pinchGestureInProgress || _dur <= Duration.zero) return;
           _hideTimer?.cancel();
           _isSwipeSeeking = true;
           _isSeeking = true;
@@ -2377,7 +2316,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
           setState(() {});
         },
         onHorizontalDragUpdate: (d) {
-          if (!_isSwipeSeeking || _isLocked) return;
+          if (!_isSwipeSeeking || _isLocked || _pinchGestureInProgress) return;
           final deltaMs = ((d.localPosition.dx - _swipeStartX) * 250).round();
           final target = _swipeBasePosition + Duration(milliseconds: deltaMs);
           _swipePreviewPosition = target < Duration.zero
@@ -2416,7 +2355,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
           }
         },
         onVerticalDragUpdate: (d) async {
-          if (_isLocked) return;
+          if (_isLocked || _pinchGestureInProgress) return;
           final w = MediaQuery.of(context).size.width;
           final delta = -d.delta.dy / 220;
           if (d.localPosition.dx < w * 0.5) {
@@ -2781,17 +2720,6 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
     _spin = AnimationController(vsync: this, duration: const Duration(seconds: 14))..repeat();
     _vizCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat();
     _loadPrefs();
-    GlobalAudio.currentTitle.addListener(_handleTrackClosed);
-  }
-
-  void _handleTrackClosed() {
-    if (GlobalAudio.currentTitle.value == null && mounted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && GlobalAudio.currentTitle.value == null && Navigator.of(context).canPop()) {
-          Navigator.of(context).pop();
-        }
-      });
-    }
   }
 
   Future<void> _loadPrefs() async {
@@ -2909,7 +2837,6 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
 
   @override
   void dispose() {
-    GlobalAudio.currentTitle.removeListener(_handleTrackClosed);
     _spin.dispose();
     _vizCtrl.dispose();
     _toastTimer?.cancel();
@@ -2921,13 +2848,13 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
     return ValueListenableBuilder<AssetEntity?>(
       valueListenable: GlobalAudio.currentSong,
       builder: (_, song, __) {
-        if (song == null) return const SizedBox.shrink();
+        if (song == null) return const Scaffold(backgroundColor: Colors.black);
         final isFav = _favs.contains(song.id);
 
         return Container(
           decoration: BoxDecoration(
             color: const Color(0xE6000000),
-            image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
+            image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
           ),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),

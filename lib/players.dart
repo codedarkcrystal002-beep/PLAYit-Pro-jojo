@@ -14,6 +14,9 @@ import 'package:audio_service/audio_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
+import 'package:google_mlkit_language_id/google_mlkit_language_id.dart';
+import 'package:google_mlkit_translation/google_mlkit_translation.dart';
+import 'package:lipimala/lipimala.dart';
 
 class PlayitEqualizerController {
   static const MethodChannel _fxChannel = MethodChannel('com.playit.pro/audio_fx');
@@ -711,6 +714,9 @@ class GlobalAudio {
   static int index = 0;
   static int playMode = 0; // 0: loop all, 1: loop one, 2: shuffle
   static String? wallPath;
+  // Separate artwork for Android's media notification / lock-screen controls.
+  // Null means follow the app wallpaper automatically.
+  static String? mediaControlWallPath;
   static double opacity = 0.55;
   static double blur = 0.0;
   static bool eqEnabled = false;
@@ -778,8 +784,12 @@ class GlobalAudio {
     if (f == null) return;
 
     Uri? defaultArtUri;
-    if (wallPath != null && File(wallPath!).existsSync()) {
-      defaultArtUri = Uri.file(wallPath!);
+    final customMediaWall = mediaControlWallPath;
+    final mediaWall = customMediaWall != null && File(customMediaWall).existsSync()
+        ? customMediaWall
+        : wallPath;
+    if (mediaWall != null && File(mediaWall).existsSync()) {
+      defaultArtUri = Uri.file(mediaWall);
     }
 
     final sources = <ja.AudioSource>[];
@@ -826,7 +836,10 @@ class GlobalAudio {
     final position = player.position;
 
     Uri? wallpaperArt;
-    final wallpaper = wallPath;
+    final customMediaWall = mediaControlWallPath;
+    final wallpaper = customMediaWall != null && await File(customMediaWall).exists()
+        ? customMediaWall
+        : wallPath;
     if (wallpaper != null && await File(wallpaper).exists()) {
       wallpaperArt = Uri.file(wallpaper);
     }
@@ -887,6 +900,15 @@ class GlobalAudio {
             album: 'PLAYit Pro - Privacy Folder',
             title: title,
             artist: 'PLAYit Pro',
+            artUri: (() {
+              final customMediaWall = mediaControlWallPath;
+              final mediaWall = customMediaWall != null && File(customMediaWall).existsSync()
+                  ? customMediaWall
+                  : wallPath;
+              return mediaWall != null && File(mediaWall).existsSync()
+                  ? Uri.file(mediaWall)
+                  : null;
+            })(),
           ),
         ),
       );
@@ -904,11 +926,13 @@ class GlobalAudio {
     sleepTimer?.cancel();
     sleepMode = 0;
     sleepRemainingSec.value = 0;
-    await player.stop();
+    // Clear UI state immediately so the mini-player/full-player route does not
+    // remain on a blank frame while the native audio player finishes stopping.
     queue = [];
     currentSong.value = null;
     currentTitle.value = null;
     isPrivateTrack.value = false;
+    await player.stop();
   }
 
   static void next() {
@@ -1098,8 +1122,46 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   late VideoController _videoCtrl;
   late int _idx;
   final TransformationController _zoomController = TransformationController();
-  Matrix4? _scaleStartMatrix;
-  double _lastScale = 1.0;
+  final Map<int, Offset> _activePointers = <int, Offset>{};
+  Matrix4? _pinchStartMatrix;
+  double? _pinchStartDistance;
+
+  void _handlePointerDown(PointerDownEvent event) {
+    _activePointers[event.pointer] = event.localPosition;
+    if (_activePointers.length == 2 && !_isLocked) {
+      final points = _activePointers.values.toList(growable: false);
+      _pinchStartDistance = (points[0] - points[1]).distance;
+      _pinchStartMatrix = _zoomController.value.clone();
+      _hideTimer?.cancel();
+    }
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (!_activePointers.containsKey(event.pointer)) return;
+    _activePointers[event.pointer] = event.localPosition;
+    if (_isLocked || _activePointers.length < 2 || _pinchStartDistance == null || _pinchStartMatrix == null) return;
+    final points = _activePointers.values.take(2).toList(growable: false);
+    final startDistance = _pinchStartDistance!;
+    if (startDistance <= 0) return;
+    final scale = ((points[0] - points[1]).distance / startDistance).clamp(0.25, 4.0).toDouble();
+    final currentScale = _pinchStartMatrix!.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
+    final targetScale = (currentScale * scale).clamp(1.0, 4.0).toDouble();
+    final focal = Offset((points[0].dx + points[1].dx) / 2, (points[0].dy + points[1].dy) / 2);
+    final transform = Matrix4.identity()
+      ..translate(focal.dx, focal.dy)
+      ..scale(targetScale / currentScale)
+      ..translate(-focal.dx, -focal.dy)
+      ..multiply(_pinchStartMatrix!.clone());
+    _zoomController.value = transform;
+  }
+
+  void _handlePointerEnd(PointerEvent event) {
+    _activePointers.remove(event.pointer);
+    if (_activePointers.length < 2) {
+      _pinchStartDistance = null;
+      _pinchStartMatrix = null;
+    }
+  }
   bool _showControls = true;
   bool _isLocked = false;
   bool _isLandscape = false;
@@ -1428,6 +1490,87 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }
   }
 
+  Future<void> _convertSubtitleToHinglish() async {
+    if (_subs.isEmpty || _externalSubtitleName == null) {
+      _showToast('Embedded subtitles are not text-accessible; load an external SRT/VTT file');
+      return;
+    }
+    final sourceLines = _subs.map((e) => (e['text'] ?? '').toString()).where((e) => e.trim().isNotEmpty).toList();
+    if (sourceLines.isEmpty) {
+      _showToast('No subtitle text found');
+      return;
+    }
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        backgroundColor: Color(0xFF171717),
+        content: Row(
+          children: [
+            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+            SizedBox(width: 16),
+            Expanded(child: Text('Converting subtitles to Hinglish...', style: TextStyle(color: Colors.white))),
+          ],
+        ),
+      ),
+    );
+
+    LanguageIdentifier? identifier;
+    OnDeviceTranslator? translator;
+    try {
+      final sample = sourceLines.take(30).join(' ');
+      identifier = LanguageIdentifier(confidenceThreshold: 0.35);
+      final detectedCode = await identifier.identifyLanguage(sample);
+      if (detectedCode == LanguageIdentifier.undeterminedLanguageCode) {
+        throw Exception('Could not detect subtitle language');
+      }
+      final baseCode = detectedCode.split('-').first;
+      final sourceLanguage = TranslateLanguage.values.firstWhere(
+        (language) => language.bcpCode == detectedCode || language.bcpCode == baseCode,
+        orElse: () => throw Exception('This subtitle language is not supported for translation'),
+      );
+
+      final convertedByText = <String, String>{};
+      if (sourceLanguage != TranslateLanguage.hindi) {
+        translator = OnDeviceTranslator(
+          sourceLanguage: sourceLanguage,
+          targetLanguage: TranslateLanguage.hindi,
+        );
+      }
+
+      for (final line in sourceLines) {
+        if (convertedByText.containsKey(line)) continue;
+        final hindiText = translator == null ? line : await translator.translateText(line);
+        convertedByText[line] = hindiText.toPlainEnglishFromDevanagari();
+      }
+
+      final convertedSubs = _subs.map((entry) {
+        final copy = Map<String, dynamic>.from(entry as Map);
+        final originalText = (copy['text'] ?? '').toString();
+        copy['text'] = convertedByText[originalText] ?? originalText;
+        return copy;
+      }).toList();
+
+      if (!mounted) return;
+      setState(() {
+        _subs = convertedSubs;
+        _subtitleText = '';
+      });
+      Navigator.of(context, rootNavigator: true).pop();
+      _showToast('Subtitles converted to Hinglish');
+    } catch (e) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        final message = e.toString().replaceFirst('Exception: ', '');
+        _showToast(message.length > 42 ? 'Subtitle conversion failed' : message);
+      }
+    } finally {
+      await translator?.close();
+      await identifier?.close();
+    }
+  }
+
   void _openVideoListSheet() {
     if (widget.videos.isEmpty) return;
     showModalBottomSheet(
@@ -1586,6 +1729,21 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                           Navigator.pop(ctx);
                         },
                       ),
+                    ListTile(
+                      dense: true,
+                      leading: Icon(Icons.translate_rounded, color: widget.accent),
+                      title: const Text('Convert to Hinglish', style: TextStyle(color: Colors.white)),
+                      subtitle: Text(
+                        _externalSubtitleName == null
+                            ? 'Available for loaded external subtitles'
+                            : 'Translate to Hindi and show in Roman script',
+                        style: const TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _convertSubtitleToHinglish();
+                      },
+                    ),
                     ListTile(
                       dense: true,
                       title: const Text('Select files', style: TextStyle(color: Colors.white)),
@@ -2146,30 +2304,14 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
     return Scaffold(
       backgroundColor: Colors.black,
-      body: GestureDetector(
+      body: Listener(
         behavior: HitTestBehavior.opaque,
-        onScaleStart: (details) {
-          if (_isLocked) return;
-          _scaleStartMatrix = _zoomController.value.clone();
-          _lastScale = 1.0;
-        },
-        onScaleUpdate: (details) {
-          if (_isLocked || details.pointerCount < 2 || _scaleStartMatrix == null) return;
-          final current = _zoomController.value.clone();
-          final currentScale = current.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
-          final rawFactor = details.scale / _lastScale;
-          final targetScale = (currentScale * rawFactor).clamp(1.0, 4.0).toDouble();
-          final factor = targetScale / currentScale;
-          _lastScale = details.scale;
-          if (targetScale <= 1.001) {
-            _zoomController.value = Matrix4.identity();
-          } else {
-            current.translate(details.focalPointDelta.dx, details.focalPointDelta.dy);
-            current.scale(factor);
-            _zoomController.value = current;
-          }
-        },
-        onScaleEnd: (_) { _scaleStartMatrix = null; _lastScale = 1.0; },
+        onPointerDown: _handlePointerDown,
+        onPointerMove: _handlePointerMove,
+        onPointerUp: _handlePointerEnd,
+        onPointerCancel: _handlePointerEnd,
+        child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: () {
           // In lock mode, taps only reveal/hide the separate unlock button.
           // Normal playback controls remain disabled until the lock button is tapped.
@@ -2544,6 +2686,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
             ],
           ],
         ),
+        ),
       ),
     );
   }
@@ -2589,6 +2732,17 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
     _spin = AnimationController(vsync: this, duration: const Duration(seconds: 14))..repeat();
     _vizCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat();
     _loadPrefs();
+    GlobalAudio.currentTitle.addListener(_handleTrackClosed);
+  }
+
+  void _handleTrackClosed() {
+    if (GlobalAudio.currentTitle.value == null && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && GlobalAudio.currentTitle.value == null && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+      });
+    }
   }
 
   Future<void> _loadPrefs() async {
@@ -2706,6 +2860,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
 
   @override
   void dispose() {
+    GlobalAudio.currentTitle.removeListener(_handleTrackClosed);
     _spin.dispose();
     _vizCtrl.dispose();
     _toastTimer?.cancel();
@@ -2717,13 +2872,13 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
     return ValueListenableBuilder<AssetEntity?>(
       valueListenable: GlobalAudio.currentSong,
       builder: (_, song, __) {
-        if (song == null) return const Scaffold(backgroundColor: Colors.black);
+        if (song == null) return const SizedBox.shrink();
         final isFav = _favs.contains(song.id);
 
         return Container(
           decoration: BoxDecoration(
             color: const Color(0xE6000000),
-            image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+            image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
           ),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),

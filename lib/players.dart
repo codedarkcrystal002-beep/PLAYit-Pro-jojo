@@ -711,6 +711,8 @@ class GlobalAudio {
   static int index = 0;
   static int playMode = 0; // 0: loop all, 1: loop one, 2: shuffle
   static String? wallPath;
+  // Dedicated artwork for Android media controls; falls back to the app wallpaper.
+  static String? mediaControlWallPath;
   static double opacity = 0.55;
   static double blur = 0.0;
   static bool eqEnabled = false;
@@ -778,8 +780,9 @@ class GlobalAudio {
     if (f == null) return;
 
     Uri? defaultArtUri;
-    if (wallPath != null && File(wallPath!).existsSync()) {
-      defaultArtUri = Uri.file(wallPath!);
+    final artworkPath = mediaControlWallPath ?? wallPath;
+    if (artworkPath != null && File(artworkPath).existsSync()) {
+      defaultArtUri = Uri.file(artworkPath);
     }
 
     final sources = <ja.AudioSource>[];
@@ -826,7 +829,7 @@ class GlobalAudio {
     final position = player.position;
 
     Uri? wallpaperArt;
-    final wallpaper = wallPath;
+    final wallpaper = mediaControlWallPath ?? wallPath;
     if (wallpaper != null && await File(wallpaper).exists()) {
       wallpaperArt = Uri.file(wallpaper);
     }
@@ -3126,4 +3129,5 @@ class _CircleVisualizerPainter extends CustomPainter {
   bool shouldRepaint(covariant _CircleVisualizerPainter old) =>
       old.phase != phase || old.isPlaying != isPlaying || old.color != color;
 }
+
 

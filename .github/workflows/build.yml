@@ -92,6 +92,7 @@ jobs:
               '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>\n'
               '    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>\n'
               '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n'
+              '    <uses-permission android:name="android.permission.MANAGE_MEDIA"/>\n'
               '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
               '    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n'
           )
@@ -118,6 +119,7 @@ jobs:
               "READ_MEDIA_VIDEO",
               "READ_MEDIA_AUDIO",
               "MANAGE_EXTERNAL_STORAGE",
+              "MANAGE_MEDIA",
               "POST_NOTIFICATIONS",
               "USE_BIOMETRIC",
           ]

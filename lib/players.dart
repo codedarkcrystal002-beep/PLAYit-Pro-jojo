@@ -1123,15 +1123,14 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   late int _idx;
   final TransformationController _zoomController = TransformationController();
   final Map<int, Offset> _activePointers = <int, Offset>{};
-  Matrix4? _pinchStartMatrix;
-  double? _pinchStartDistance;
+  double? _lastPinchDistance;
+  double _zoomScale = 1.0;
 
   void _handlePointerDown(PointerDownEvent event) {
     _activePointers[event.pointer] = event.localPosition;
     if (_activePointers.length == 2 && !_isLocked) {
       final points = _activePointers.values.toList(growable: false);
-      _pinchStartDistance = (points[0] - points[1]).distance;
-      _pinchStartMatrix = _zoomController.value.clone();
+      _lastPinchDistance = (points[0] - points[1]).distance;
       _hideTimer?.cancel();
     }
   }
@@ -1139,26 +1138,23 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   void _handlePointerMove(PointerMoveEvent event) {
     if (!_activePointers.containsKey(event.pointer)) return;
     _activePointers[event.pointer] = event.localPosition;
-    if (_isLocked || _activePointers.length < 2 || _pinchStartDistance == null || _pinchStartMatrix == null) return;
+    if (_isLocked || _activePointers.length < 2 || _lastPinchDistance == null) return;
     final points = _activePointers.values.take(2).toList(growable: false);
-    final startDistance = _pinchStartDistance!;
-    if (startDistance <= 0) return;
-    final distanceScale = (points[0] - points[1]).distance / startDistance;
-    final startScale = _pinchStartMatrix!.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
-    final targetScale = (startScale * distanceScale).clamp(1.0, 4.0).toDouble();
+    final distance = (points[0] - points[1]).distance;
+    final previousDistance = _lastPinchDistance!;
+    if (previousDistance <= 0 || distance <= 0) return;
 
-    // Transform is aligned to the video centre. Applying a clean uniform scale
-    // avoids mixing screen-space pointer coordinates with the child's local
-    // transform origin, which could cancel or offset the zoom on some devices.
-    _zoomController.value = Matrix4.identity()..scale(targetScale);
+    // Apply each pinch movement incrementally. This allows both zoom-in and
+    // zoom-out even after the scale has already reached a previous value.
+    final ratio = distance / previousDistance;
+    _zoomScale = (_zoomScale * ratio).clamp(1.0, 4.0).toDouble();
+    _lastPinchDistance = distance;
+    _zoomController.value = Matrix4.identity()..scale(_zoomScale);
   }
 
   void _handlePointerEnd(PointerEvent event) {
     _activePointers.remove(event.pointer);
-    if (_activePointers.length < 2) {
-      _pinchStartDistance = null;
-      _pinchStartMatrix = null;
-    }
+    if (_activePointers.length < 2) _lastPinchDistance = null;
   }
   bool _showControls = true;
   bool _isLocked = false;
@@ -1205,6 +1201,14 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     _localFavIds = Set<String>.from(widget.favIds);
     _player = Player();
     if (_player.platform is NativePlayer) {
+      final nativePlayer = _player.platform as NativePlayer;
+      // Observe mpv's actual embedded subtitle text property. The Flutter
+      // subtitle rendering stream can be empty on some Android builds even
+      // while libmpv is displaying the selected embedded track.
+      unawaited(nativePlayer.observeProperty('sub-text', (value) async {
+        if (!mounted) return;
+        _captureEmbeddedSubtitle(value);
+      }).catchError((_) {}));
       // Allow mpv to select the device's supported hardware decoder (including 4K paths).
       // Actual maximum resolution and codecs still depend on the Android device and file codec.
       (_player.platform as NativePlayer).setProperty('hwdec', 'auto');
@@ -1270,6 +1274,25 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }
   }
 
+  void _captureEmbeddedSubtitle(String rawText) {
+    final text = rawText.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+    if (text == _lastEmbeddedSubtitle) return;
+    final nowMs = _pos.inMilliseconds;
+    if (_embeddedCapturedSubs.isNotEmpty) {
+      final previous = _embeddedCapturedSubs.last;
+      final previousStart = (previous['start'] as int?) ?? 0;
+      previous['end'] = max(previousStart + 250, nowMs);
+    }
+    _lastEmbeddedSubtitle = text;
+    if (text.isNotEmpty) {
+      _embeddedCapturedSubs.add(<String, dynamic>{
+        'start': nowMs,
+        'end': nowMs + 5000,
+        'text': text,
+      });
+    }
+  }
+
   void _attachPlayerStreams() {
     _subsList.add(_player.stream.position.listen((p) {
       if (!mounted) return;
@@ -1291,22 +1314,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }));
     _subsList.add(_player.stream.subtitle.listen((lines) {
       if (!mounted) return;
-      final text = lines.isNotEmpty ? lines.first.replaceAll(RegExp(r'<[^>]*>'), '').trim() : '';
-      if (text == _lastEmbeddedSubtitle) return;
-      final nowMs = _pos.inMilliseconds;
-      if (_embeddedCapturedSubs.isNotEmpty) {
-        final previous = _embeddedCapturedSubs.last;
-        final previousStart = (previous['start'] as int?) ?? 0;
-        previous['end'] = max(previousStart + 250, nowMs);
-      }
-      _lastEmbeddedSubtitle = text;
-      if (text.isNotEmpty) {
-        _embeddedCapturedSubs.add(<String, dynamic>{
-          'start': nowMs,
-          'end': nowMs + 5000,
-          'text': text,
-        });
-      }
+      _captureEmbeddedSubtitle(lines.isNotEmpty ? lines.first : '');
     }));
     _subsList.add(_player.stream.duration.listen((d) {
       if (mounted && d > Duration.zero) setState(() => _dur = d);
@@ -1382,8 +1390,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
   Future<void> _loadVideo(int i) async {
     _activePointers.clear();
-    _pinchStartDistance = null;
-    _pinchStartMatrix = null;
+    _lastPinchDistance = null;
+    _zoomScale = 1.0;
     _zoomController.value = Matrix4.identity();
     File? f = widget.file;
     if (widget.videos.isNotEmpty) {
@@ -1516,6 +1524,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   }
 
   Future<void> _convertSubtitleToHinglish() async {
+    if (_player.platform is NativePlayer) {
+      try {
+        final currentText = await (_player.platform as NativePlayer).getProperty('sub-text');
+        _captureEmbeddedSubtitle(currentText);
+      } catch (_) {}
+    }
     final sourceSubs = _subs.isNotEmpty ? _subs : _embeddedCapturedSubs;
     if (sourceSubs.isEmpty) {
       _showToast('Play from the beginning with embedded subtitles enabled to capture text');
@@ -1736,7 +1750,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       trailing: _player.state.track.subtitle.id == track.id
                           ? Icon(Icons.check_circle, color: widget.accent)
                           : null,
-                      onTap: () {
+                      onTap: () async {
                         setState(() {
                           _subs.clear();
                           _embeddedCapturedSubs.clear();
@@ -1744,11 +1758,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                           _subtitleText = '';
                           _externalSubtitleName = null;
                         });
-                        _player.setSubtitleTrack(track);
+                        await _player.setSubtitleTrack(track);
                         if (_player.platform is NativePlayer) {
-                          (_player.platform as NativePlayer).setProperty('sub-visibility', 'yes');
+                          await (_player.platform as NativePlayer).setProperty('sub-visibility', 'yes');
                         }
-                        Navigator.pop(ctx);
+                        if (mounted) Navigator.pop(ctx);
                       },
                     )),
                     if (_externalSubtitleName != null)

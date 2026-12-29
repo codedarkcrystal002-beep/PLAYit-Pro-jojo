@@ -58,6 +58,28 @@ class _MeTabScreenState extends State<MeTabScreen> {
     }
   }
 
+  Future<void> _pickMediaControlWallpaper() async {
+    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (picked == null) return;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('media_control_wall', picked.path);
+    GlobalAudio.mediaControlWallPath = picked.path;
+    if (GlobalAudio.queue.isNotEmpty) {
+      await GlobalAudio.refreshNotificationArtwork();
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _resetMediaControlWallpaper() async {
+    final p = await SharedPreferences.getInstance();
+    await p.remove('media_control_wall');
+    GlobalAudio.mediaControlWallPath = null;
+    if (GlobalAudio.queue.isNotEmpty) {
+      await GlobalAudio.refreshNotificationArtwork();
+    }
+    if (mounted) setState(() {});
+  }
+
   Future<void> _pickCaptureFolder() async {
     Directory currentDir = Directory('/storage/emulated/0');
     if (!await currentDir.exists()) currentDir = Directory('/');
@@ -155,6 +177,23 @@ class _MeTabScreenState extends State<MeTabScreen> {
         const SizedBox(height: 12),
         _card(context, Icons.font_download_outlined, 'Fonts', 'Family, width, weight & roundness',
           () => Navigator.push(context, MaterialPageRoute(builder: (_) => FontCustomizationScreen(onSave: widget.onSaveFont)))),
+        const SizedBox(height: 12),
+        _card(
+          context,
+          Icons.wallpaper_outlined,
+          'Media Control Wallpaper',
+          GlobalAudio.mediaControlWallPath == null ? 'Using app wallpaper' : 'Custom Gallery image selected',
+          _pickMediaControlWallpaper,
+        ),
+        if (GlobalAudio.mediaControlWallPath != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _resetMediaControlWallpaper,
+              icon: const Icon(Icons.restore_rounded, size: 17),
+              label: const Text('Use app wallpaper'),
+            ),
+          ),
         const SizedBox(height: 12),
         _card(
           context,
@@ -329,7 +368,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
@@ -511,7 +550,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
@@ -1121,7 +1160,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),

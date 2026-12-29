@@ -61,9 +61,37 @@ class _MeTabScreenState extends State<MeTabScreen> {
   Future<void> _pickMediaControlWallpaper() async {
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (picked == null) return;
+    String selectedPath = picked.path;
+    try {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      final cropped = await ImageCropper().cropImage(
+        sourcePath: picked.path,
+        uiSettings: [
+          AndroidUiSettings(
+            toolbarTitle: 'Crop Media Control Wallpaper',
+            toolbarColor: Colors.black,
+            statusBarColor: Colors.black,
+            cropFrameColor: Colors.white,
+            backgroundColor: Colors.black,
+            activeControlsWidgetColor: const Color(0xFF00E676),
+            toolbarWidgetColor: Colors.white,
+            initAspectRatio: CropAspectRatioPreset.original,
+            lockAspectRatio: false,
+          ),
+        ],
+      );
+      if (cropped == null) return;
+      final dir = await getApplicationDocumentsDirectory();
+      final saved = await File(cropped.path).copy(
+        '${dir.path}/media_control_wall_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      );
+      selectedPath = saved.path;
+    } finally {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
     final p = await SharedPreferences.getInstance();
-    await p.setString('media_control_wall', picked.path);
-    GlobalAudio.mediaControlWallPath = picked.path;
+    await p.setString('media_control_wall', selectedPath);
+    GlobalAudio.mediaControlWallPath = selectedPath;
     if (GlobalAudio.queue.isNotEmpty) {
       await GlobalAudio.refreshNotificationArtwork();
     }
@@ -820,7 +848,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
     ));
   }
 
-  Future<void> _moveAssetToVault(AssetEntity asset, bool isVid) async {
+  Future<String> _copyAssetToVault(AssetEntity asset, bool isVid) async {
     final f = await asset.originFile ?? await asset.file;
     if (f == null) throw Exception('Could not access selected media');
     final dir = await getApplicationDocumentsDirectory();
@@ -829,46 +857,13 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
     final origName = f.path.split('/').last;
     final origDir = f.parent.path;
     final dest = '${vaultDir.path}/${DateTime.now().microsecondsSinceEpoch}_$origName';
-    final entry = '$dest|$origDir|$origName|${isVid ? '1' : '0'}';
-    var metadataSaved = false;
-    var mediaEntryRemoved = false;
-    try {
-      await f.copy(dest);
-      final vaultCopy = File(dest);
-      if (!await vaultCopy.exists() || await vaultCopy.length() != await f.length()) {
-        throw Exception('Private copy could not be verified');
-      }
-      final prefs = await SharedPreferences.getInstance();
-      final updated = List<String>.from(_entries)..add(entry);
-      await prefs.setStringList('vault_v2', updated);
-      metadataSaved = true;
-      await PhotoManager.editor.deleteWithIds([asset.id]);
-      final remaining = await AssetEntity.fromId(asset.id);
-      if (remaining != null) {
-        throw Exception('Approve Android delete confirmation and try again');
-      }
-      mediaEntryRemoved = true;
-      if (await f.exists()) await f.delete();
-      if (await f.exists()) throw Exception('Android did not remove the original completely');
-      _entries.add(entry);
-    } catch (_) {
-      if (mediaEntryRemoved) {
-        if (!_entries.contains(entry)) _entries.add(entry);
-        if (metadataSaved) {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setStringList('vault_v2', _entries);
-        }
-      } else {
-        if (metadataSaved) {
-          final prefs = await SharedPreferences.getInstance();
-          final updated = List<String>.from(_entries)..remove(entry);
-          await prefs.setStringList('vault_v2', updated);
-        }
-        final partial = File(dest);
-        if (await partial.exists()) await partial.delete();
-      }
-      rethrow;
+    await f.copy(dest);
+    final vaultCopy = File(dest);
+    if (!await vaultCopy.exists() || await vaultCopy.length() != await f.length()) {
+      if (await vaultCopy.exists()) await vaultCopy.delete();
+      throw Exception('Private copy could not be verified');
     }
+    return '$dest|$origDir|$origName|${isVid ? '1' : '0'}';
   }
 
   Future<void> _addMedia(bool isVid) async {
@@ -928,19 +923,101 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                         style: FilledButton.styleFrom(backgroundColor: widget.accent, foregroundColor: Colors.black),
                         onPressed: selected.isEmpty ? null : () async {
                           final chosen = selected.toList()..sort();
+                          final chosenAssets = chosen.map((index) => items[index]).toList();
                           Navigator.pop(sheetContext);
-                          var moved = 0;
-                          final errors = <String>[];
-                          for (final index in chosen) {
-                            try { await _moveAssetToVault(items[index], isVid); moved++; }
-                            catch (e) { errors.add('${items[index].title ?? 'File'}: $e'); }
+                          final staged = <AssetEntity, String>{};
+                          final copyErrors = <String>[];
+                          for (final asset in chosenAssets) {
+                            try {
+                              staged[asset] = await _copyAssetToVault(asset, isVid);
+                            } catch (e) {
+                              copyErrors.add('${asset.title ?? 'File'}: $e');
+                            }
                           }
+
+                          var moved = 0;
+                          var deleteFailed = 0;
+                          if (staged.isNotEmpty) {
+                            final ids = staged.keys.map((asset) => asset.id).toList();
+                            Object? deleteError;
+                            List<String> deletedIds = <String>[];
+
+                            // Android 12+ offers a one-time special-access setting that
+                            // suppresses repeated delete confirmations for media-manager apps.
+                            if (Platform.isAndroid) {
+                              var hasMediaAccess = false;
+                              try { hasMediaAccess = await PhotoManager.canManageMedia(); } catch (_) {}
+                              if (!hasMediaAccess && mounted) {
+                                final openSettings = await showDialog<bool>(
+                                  context: this.context,
+                                  builder: (dialogContext) => AlertDialog(
+                                    title: const Text('Allow one-time Media Management access?'),
+                                    content: const Text('Android can allow PLAYit Pro to manage selected media without asking for delete confirmation each time. The next screen is Android Settings. Enable Media Management for PLAYit Pro, then return to the app. If you skip it, Android may still show one or more normal delete confirmations.'),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Skip')),
+                                      FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Open Settings')),
+                                    ],
+                                  ),
+                                ) ?? false;
+                                if (openSettings) {
+                                  try {
+                                    await PhotoManager.requestManageMedia();
+                                  } catch (_) {}
+                                }
+                              }
+                            }
+
+                            try {
+                              // Submit the entire selection in one Android delete operation. Some Android builds may still confirm per item unless Media Management access is enabled.
+                              deletedIds = await PhotoManager.editor.deleteWithIds(ids);
+                            } catch (e) {
+                              deleteError = e;
+                            }
+
+                            // Trust returned deleted IDs. If the plugin throws, check each
+                            // original independently and keep private copies when uncertain.
+                            final confirmedEntries = <String>[];
+                            final failedEntries = <String>[];
+                            for (final item in staged.entries) {
+                              var wasDeleted = deletedIds.contains(item.key.id);
+                              if (deleteError != null) {
+                                try {
+                                  wasDeleted = await AssetEntity.fromId(item.key.id) == null;
+                                } catch (_) {
+                                  wasDeleted = true; // Preserve the private copy if status is unknown.
+                                }
+                              }
+                              if (wasDeleted) {
+                                confirmedEntries.add(item.value);
+                              } else {
+                                failedEntries.add(item.value);
+                                deleteFailed++;
+                              }
+                            }
+                            final prefs = await SharedPreferences.getInstance();
+                            final updated = List<String>.from(_entries)..addAll(confirmedEntries);
+                            await prefs.setStringList('vault_v2', updated);
+                            _entries = updated;
+                            moved = confirmedEntries.length;
+                            for (final entry in failedEntries) {
+                              final path = entry.split('|').first;
+                              final copy = File(path);
+                              if (await copy.exists()) await copy.delete();
+                            }
+                            if (deleteError != null) {
+                              copyErrors.add('Android delete request: $deleteError');
+                            }
+                          }
+
                           widget.onRefreshMain();
                           if (mounted) {
                             setState(() {});
+                            final failed = copyErrors.length + deleteFailed;
                             ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(
-                              content: Text(errors.isEmpty ? '$moved file(s) moved to Privacy Folder' : '$moved moved, ${errors.length} failed. ${errors.first}'),
-                              duration: const Duration(seconds: 1),
+                              content: Text(failed == 0
+                                  ? '$moved file(s) moved to Privacy Folder'
+                                  : '$moved moved, $failed failed. ${copyErrors.isNotEmpty ? copyErrors.first : 'Some originals were not deleted; their private copies were removed.'}'),
+                              duration: const Duration(seconds: 2),
                             ));
                           }
                         },
@@ -1026,11 +1103,22 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
         // Scoped storage blocks direct File.copy() into arbitrary shared folders.
         // Save through MediaStore, preserving the original relative folder.
         var relativePath = originalPath.substring(emulatedRoot.length);
-        if (relativePath.isNotEmpty && !relativePath.endsWith('/')) relativePath = '$relativePath/';
+        relativePath = relativePath.replaceAll('\\', '/').replaceAll(RegExp(r'/+'), '/');
+        // Android MediaStore only accepts public top-level collections such as
+        // Movies, DCIM and Pictures. Move non-standard folders (e.g. Anime/)
+        // under Movies/PLAYit Restored instead of passing an invalid root.
+        final segments = relativePath.split('/').where((part) => part.isNotEmpty).toList();
+        const allowedRoots = {'DCIM', 'Movies', 'Pictures'};
+        if (segments.isEmpty || !allowedRoots.contains(segments.first)) {
+          final safeFolder = segments.isEmpty ? 'Restored' : segments.first;
+          relativePath = 'Movies/PLAYit Restored/$safeFolder/';
+        } else {
+          relativePath = '${segments.join('/')}/';
+        }
         final restored = await PhotoManager.editor.saveVideo(
           vFile,
           title: parts[2],
-          relativePath: relativePath.isEmpty ? 'Movies/' : relativePath,
+          relativePath: relativePath,
         );
         if (restored == null) throw Exception('Android could not restore this video to shared storage');
         await vFile.delete();
@@ -1674,13 +1762,13 @@ class _FontCustomizationScreenState extends State<FontCustomizationScreen> {
     );
     return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: const Text('Fonts')),
       body: ListView(padding: const EdgeInsets.all(18), children: [
-        ..._families.map((f) => Card(color: const Color(0xE6000000), child: RadioListTile<String>(value: f, groupValue: _family, activeColor: const Color(0xFFB2C5FF), title: Text(f), subtitle: Text('This is my favorite device  ABCDE abcde 1234567890', maxLines: 2, style: familySample(f)), onChanged: (v) => setState(() => _family = v!)))),
+        ..._families.map((f) => Card(color: const Color(0xE6000000), child: RadioListTile<String>(value: f, groupValue: _family, activeColor: const Color(0xFFB2C5FF), title: Text(f), subtitle: Text('The quick brown fox jumps over the lazy dog 0123456789', maxLines: 2, style: familySample(f)), onChanged: (v) => setState(() => _family = v!)))),
         const SizedBox(height: 16),
         Text('Width'), Slider(value: _width, min: -1, max: 1, onChanged: (v) => setState(() => _width = v)),
         Text('Weight'), Slider(value: _weight, onChanged: (v) => setState(() => _weight = v)),
         Text('Roundness'), Slider(value: _roundness, onChanged: (v) => setState(() => _roundness = v)),
         const SizedBox(height: 12), const Text('Review', style: TextStyle(color: Colors.white70)),
-        Text('This is my favorite device\nABCDE abcde 1234567890', textAlign: TextAlign.center, style: reviewStyle),
+        Text('The quick brown fox jumps over the lazy dog\nABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789', textAlign: TextAlign.center, style: reviewStyle),
         const SizedBox(height: 20), Row(mainAxisAlignment: MainAxisAlignment.end, children: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')), const SizedBox(width: 12), FilledButton(onPressed: _save, child: const Text('OK'))]),
       ]));
   }

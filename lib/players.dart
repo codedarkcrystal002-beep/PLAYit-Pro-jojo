@@ -1522,7 +1522,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       final sample = sourceLines.take(30).join(' ');
       identifier = LanguageIdentifier(confidenceThreshold: 0.35);
       final detectedCode = await identifier.identifyLanguage(sample);
-      if (detectedCode == LanguageIdentifier.undeterminedLanguageCode) {
+      if (detectedCode == 'und' || detectedCode.trim().isEmpty) {
         throw Exception('Could not detect subtitle language');
       }
       final baseCode = detectedCode.split('-').first;

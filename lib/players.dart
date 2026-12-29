@@ -14,6 +14,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
+import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 
 class PlayitEqualizerController {
   static const MethodChannel _fxChannel = MethodChannel('com.playit.pro/audio_fx');
@@ -1149,7 +1150,17 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   
   
   String _subtitleText = '';
+  String _rawSubtitleText = '';
   bool _hinglishSubtitleEnabled = false;
+  OnDeviceTranslator? _hinglishTranslator;
+  final OnDeviceTranslatorModelManager _translationModelManager = OnDeviceTranslatorModelManager();
+  final Map<String, String> _hinglishTranslationCache = <String, String>{};
+  int _subtitleTranslationToken = 0;
+  bool _hinglishPreparing = false;
+  double _zoomScale = 1.0;
+  int _zoomPercent = 100;
+  bool _showZoomIndicator = false;
+  Timer? _zoomIndicatorTimer;
   String _title = '';
   Set<String> _localFavIds = {};
 
@@ -1228,7 +1239,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   }
 
   void _onZoomPointerDown(PointerDownEvent event) {
-    _zoomPointers[event.pointer] = event.localPosition;
+    _zoomPointers[event.pointer] = event.position;
     if (_zoomPointers.length == 2 && !_isLocked) {
       final points = _zoomPointers.values.toList(growable: false);
       _pinchStartDistance = (points[0] - points[1]).distance;
@@ -1236,19 +1247,23 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       _isPinching = _pinchStartDistance > 0;
       _pinchGestureInProgress = _isPinching;
       _hideTimer?.cancel();
+      _zoomIndicatorTimer?.cancel();
+      if (_isPinching) setState(() { _showZoomIndicator = true; _zoomPercent = (_pinchStartScale * 100).round(); });
     }
   }
 
   void _onZoomPointerMove(PointerMoveEvent event) {
     if (!_zoomPointers.containsKey(event.pointer)) return;
-    _zoomPointers[event.pointer] = event.localPosition;
+    _zoomPointers[event.pointer] = event.position;
     if (!_isPinching || _isLocked || _zoomPointers.length < 2 || _pinchStartDistance <= 0) return;
     final points = _zoomPointers.values.take(2).toList(growable: false);
     final distance = (points[0] - points[1]).distance;
+    // Recalculate from the scale and finger distance captured at gesture start.
+    // This allows the scale to move both upward and downward during the same pinch.
     final targetScale = (_pinchStartScale * (distance / _pinchStartDistance)).clamp(1.0, 4.0).toDouble();
-    final matrix = Matrix4.identity();
-    if (targetScale > 1.001) matrix.scale(targetScale);
-    _zoomController.value = matrix;
+    _zoomScale = targetScale;
+    _zoomController.value = Matrix4.identity()..scale(targetScale);
+    if (mounted) setState(() { _showZoomIndicator = true; _zoomPercent = (targetScale * 100).round(); });
   }
 
   void _onZoomPointerEnd(PointerEvent event) {
@@ -1258,6 +1273,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       _isPinching = false;
       _pinchStartDistance = 0.0;
       _pinchStartScale = _zoomController.value.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
+      _zoomIndicatorTimer?.cancel();
+      _zoomIndicatorTimer = Timer(const Duration(milliseconds: 850), () {
+        if (mounted) setState(() => _showZoomIndicator = false);
+      });
     }
   }
 
@@ -1308,17 +1327,76 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     return out.toString();
   }
 
+  bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);
+
+  Future<void> _prepareHinglishTranslation() async {
+    if (_hinglishTranslator != null) return;
+    if (_hinglishPreparing) return;
+    _hinglishPreparing = true;
+    try {
+      // ML Kit downloads the Hindi model once. Translation then runs on-device.
+      await _translationModelManager.downloadModel(
+        TranslateLanguage.english.bcpCode,
+        isWifiRequired: false,
+      );
+      await _translationModelManager.downloadModel(
+        TranslateLanguage.hindi.bcpCode,
+        isWifiRequired: false,
+      );
+      _hinglishTranslator = OnDeviceTranslator(
+        sourceLanguage: TranslateLanguage.english,
+        targetLanguage: TranslateLanguage.hindi,
+      );
+    } finally {
+      _hinglishPreparing = false;
+    }
+  }
+
+  Future<void> _updateSubtitleText(String raw) async {
+    final cleaned = raw.trim();
+    final token = ++_subtitleTranslationToken;
+    if (cleaned.isEmpty) {
+      if (mounted && _subtitleText.isNotEmpty) setState(() => _subtitleText = '');
+      _rawSubtitleText = '';
+      return;
+    }
+    if (!_hinglishSubtitleEnabled) return;
+    if (cleaned == _rawSubtitleText) return;
+    _rawSubtitleText = cleaned;
+    try {
+      String converted;
+      if (_containsDevanagari(cleaned)) {
+        converted = _toHinglish(cleaned);
+      } else {
+        converted = _hinglishTranslationCache[cleaned] ?? '';
+        if (converted.isEmpty) {
+          await _prepareHinglishTranslation();
+          final hindi = await _hinglishTranslator!.translateText(cleaned);
+          converted = _toHinglish(hindi);
+          _hinglishTranslationCache[cleaned] = converted;
+          // Bound memory use for long films with many unique subtitle cues.
+          if (_hinglishTranslationCache.length > 500) _hinglishTranslationCache.clear();
+        }
+      }
+      if (mounted && token == _subtitleTranslationToken && converted != _subtitleText) {
+        setState(() => _subtitleText = converted);
+      }
+    } catch (error) {
+      debugPrint('PLAYit Pro Hinglish translation failed: $error');
+      if (mounted && token == _subtitleTranslationToken) {
+        setState(() => _subtitleText = cleaned);
+        _showToast('Hinglish model unavailable — showing original subtitle');
+      }
+    }
+  }
+
   Future<void> _attachEmbeddedSubtitleObserver() async {
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
     try {
       await platform.observeProperty('sub-text', (value) async {
         if (!mounted || !_hinglishSubtitleEnabled || _subs.isNotEmpty) return;
-        final raw = value.trim();
-        final converted = raw.isEmpty ? '' : _toHinglish(raw);
-        if (converted != _subtitleText) {
-          setState(() => _subtitleText = converted);
-        }
+        await _updateSubtitleText(value);
       });
     } catch (error) {
       debugPrint('PLAYit Pro embedded subtitle observer failed: $error');
@@ -1335,21 +1413,23 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         for (final sub in _subs) {
           if (ms >= sub['start'] && ms <= sub['end']) { found = sub['text']; break; }
         }
-        if (found != null && _hinglishSubtitleEnabled) found = _toHinglish(found!);
+        if (_hinglishSubtitleEnabled && (found ?? '') != _rawSubtitleText) {
+          unawaited(_updateSubtitleText(found ?? ''));
+        } else if (!_hinglishSubtitleEnabled && (found ?? '') != _subtitleText) {
+          setState(() => _subtitleText = found ?? '');
+        }
       }
-      final subtitleChanged = (found ?? '') != _subtitleText;
       final now = DateTime.now();
       // Keep the video clock accurate, but rebuild controls at most 4 times per second.
-      if (subtitleChanged || now.difference(_lastPositionUiUpdate).inMilliseconds >= 250) {
+      if (now.difference(_lastPositionUiUpdate).inMilliseconds >= 250) {
         _lastPositionUiUpdate = now;
-        setState(() { if (_subs.isNotEmpty) _subtitleText = found ?? ''; });
+        setState(() {});
       }
     }));
     _subsList.add(_player.stream.subtitle.listen((lines) {
       if (!mounted || !_hinglishSubtitleEnabled || _subs.isNotEmpty) return;
       final raw = lines.where((line) => line.trim().isNotEmpty).join('\n').trim();
-      final converted = raw.isEmpty ? '' : _toHinglish(raw);
-      if (converted != _subtitleText) setState(() => _subtitleText = converted);
+      unawaited(_updateSubtitleText(raw));
     }));
     _subsList.add(_player.stream.duration.listen((d) {
       if (mounted && d > Duration.zero) setState(() => _dur = d);
@@ -1443,6 +1523,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       _dur = Duration.zero;
       _subs.clear();
       _subtitleText = '';
+      _rawSubtitleText = '';
       _hinglishSubtitleEnabled = false;
       _audioSyncOffsetSec = 0.0;
     });
@@ -1545,7 +1626,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         _subs = parsed;
         _externalSubtitleName = file.path.split(Platform.pathSeparator).last;
         _subtitleText = '';
+        _rawSubtitleText = '';
       });
+      if (_player.platform is NativePlayer) {
+        await _player.setSubtitleTrack(SubtitleTrack.no());
+        await (_player.platform as NativePlayer).setProperty('sub-visibility', 'no');
+      }
       _showToast(parsed.isNotEmpty ? 'Subtitle loaded (${parsed.length} lines)' : 'Subtitle applied');
     } catch (_) {
       _showToast('Failed to load subtitle');
@@ -1667,6 +1753,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                         setState(() {
                           _subs.clear();
                           _subtitleText = '';
+                          _rawSubtitleText = '';
                           _externalSubtitleName = null;
                           _hinglishSubtitleEnabled = false;
                         });
@@ -1691,6 +1778,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                         setState(() {
                           _subs.clear();
                           _subtitleText = '';
+                          _rawSubtitleText = '';
                           _externalSubtitleName = null;
                           _hinglishSubtitleEnabled = false;
                         });
@@ -1715,24 +1803,33 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                     ListTile(
                       dense: true,
                       title: const Text('Convert subtitles to Hinglish', style: TextStyle(color: Colors.white)),
-                      subtitle: const Text('Show Hindi subtitles in Roman letters', style: TextStyle(color: Colors.white54)),
+                      subtitle: const Text('Translate English/Hindi subtitles into natural Roman Hinglish', style: TextStyle(color: Colors.white54)),
                       trailing: Icon(Icons.translate_rounded, color: widget.accent),
                       onTap: () async {
-                        setState(() {
-                          _hinglishSubtitleEnabled = true;
-                          _subtitleText = '';
-                        });
-                        if (_subs.isEmpty && _player.state.track.subtitle.id == 'no') {
-                          final tracks = _player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
-                          if (tracks.isNotEmpty) await _player.setSubtitleTrack(tracks.first);
+                        if (_hinglishPreparing) return;
+                        _showToast('Preparing offline Hinglish translation…');
+                        try {
+                          await _prepareHinglishTranslation();
+                          if (!mounted) return;
+                          setState(() {
+                            _hinglishSubtitleEnabled = true;
+                            _subtitleText = '';
+                            _rawSubtitleText = '';
+                          });
+                          if (_subs.isEmpty && _player.state.track.subtitle.id == 'no') {
+                            final tracks = _player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+                            if (tracks.isNotEmpty) await _player.setSubtitleTrack(tracks.first);
+                          }
+                          if (_player.platform is NativePlayer) {
+                            // Hide MPV's native text while the converted Flutter overlay is active.
+                            await (_player.platform as NativePlayer).setProperty('sub-visibility', 'no');
+                          }
+                          Navigator.pop(ctx);
+                          _showToast('Hinglish conversion enabled');
+                        } catch (error) {
+                          _showToast('Could not prepare Hindi translation model');
+                          debugPrint('PLAYit Pro translation model setup failed: $error');
                         }
-                        if (_player.platform is NativePlayer) {
-                          // mpv keeps decoding selected text subtitles even when native rendering is hidden.
-                          // Its sub-text property remains readable, so the Roman-Hindi Flutter overlay is shown instead.
-                          (_player.platform as NativePlayer).setProperty('sub-visibility', 'no');
-                        }
-                        Navigator.pop(ctx);
-                        _showToast('Hinglish conversion enabled');
                       },
                     ),
                     ListTile(
@@ -2278,6 +2375,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     _hideTimer?.cancel();
     _toastTimer?.cancel();
     _vidSleepTimer?.cancel();
+    _zoomIndicatorTimer?.cancel();
+    _hinglishTranslator?.close();
     for (final s in _subsList) {
       s.cancel();
     }
@@ -2412,6 +2511,28 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                 ],
               ),
             ),
+            if (_showZoomIndicator)
+              Positioned(
+                top: 28,
+                left: 24,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xE6333333),
+                    border: Border.all(color: const Color(0xFF61DDA5), width: 2),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Resizing', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      Text('$_zoomPercent%', style: const TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ),
+              ),
             if (_subtitleText.isNotEmpty)
               Positioned(
                 bottom: _showControls ? 95 : 28,

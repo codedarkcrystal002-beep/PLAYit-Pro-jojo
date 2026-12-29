@@ -122,6 +122,7 @@ class _PlayitAppState extends State<PlayitApp> {
       _fontRoundness = p.getDouble('font_roundness') ?? 0.5;
     });
     GlobalAudio.wallPath = _wallpaper;
+    GlobalAudio.mediaControlWallPath = p.getString('media_control_wall');
   }
 
   Future<void> _saveFont(String family, double width, double weight, double roundness) async {
@@ -621,7 +622,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       fit: StackFit.expand,
       children: [
         if (widget.wallpaper != null)
-          Image(image: ResizeImage(FileImage(File(widget.wallpaper!)), width: 1080), fit: BoxFit.cover, filterQuality: FilterQuality.low)
+          ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
+            child: Image(
+              image: ResizeImage(FileImage(File(widget.wallpaper!)), width: 1080),
+              fit: BoxFit.cover,
+              filterQuality: FilterQuality.low,
+            ),
+          )
         else
           Container(
             decoration: const BoxDecoration(
@@ -632,11 +640,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ),
             ),
           ),
-        BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
-          child: Container(
-            color: Colors.black.withValues(alpha: widget.wallpaper != null ? widget.opacity : 0.0),
-          ),
+        // Blur only the wallpaper image; BackdropFilter over the whole screen
+        // forces expensive off-screen compositing of every scrolling UI layer.
+        Container(
+          color: Colors.black.withValues(alpha: widget.wallpaper != null ? widget.opacity : 0.0),
         ),
         Scaffold(
           backgroundColor: Colors.transparent,
@@ -1660,7 +1667,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
@@ -2017,7 +2024,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),

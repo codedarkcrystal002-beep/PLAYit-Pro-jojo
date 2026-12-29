@@ -1222,25 +1222,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       valueListenable: GlobalAudio.currentTitle,
       builder: (_, title, __) {
         if (title == null) return const SizedBox.shrink();
-        return GestureDetector(
-          onTap: () {
-            if (GlobalAudio.isPrivateTrack.value) return;
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => VinylAudioPlayer(
-                  accent: widget.accent,
-                  wall: widget.wallpaper,
-                  opacity: widget.opacity,
-                  blur: widget.blur,
-                  favIds: _favIds,
-                  songArts: _songArts,
-                  onToggleFav: _toggleFav,
-                ),
-              ),
-            );
-          },
-          child: Container(
+        return Container(
             height: 58,
             margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1254,11 +1236,31 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 _MiniPlayingBars(color: widget.accent),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: widget.accent),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      if (GlobalAudio.isPrivateTrack.value) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => VinylAudioPlayer(
+                            accent: widget.accent,
+                            wall: widget.wallpaper,
+                            opacity: widget.opacity,
+                            blur: widget.blur,
+                            favIds: _favIds,
+                            songArts: _songArts,
+                            onToggleFav: _toggleFav,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: widget.accent),
+                    ),
                   ),
                 ),
                 StreamBuilder<ja.PlayerState>(
@@ -1282,8 +1284,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 ),
               ],
             ),
-          ),
-        );
+          );
       },
     );
   }

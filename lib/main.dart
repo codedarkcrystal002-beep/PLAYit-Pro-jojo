@@ -122,7 +122,6 @@ class _PlayitAppState extends State<PlayitApp> {
       _fontRoundness = p.getDouble('font_roundness') ?? 0.5;
     });
     GlobalAudio.wallPath = _wallpaper;
-    GlobalAudio.mediaControlWallPath = p.getString('media_control_wall');
   }
 
   Future<void> _saveFont(String family, double width, double weight, double roundness) async {
@@ -622,14 +621,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       fit: StackFit.expand,
       children: [
         if (widget.wallpaper != null)
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
-            child: Image(
-              image: ResizeImage(FileImage(File(widget.wallpaper!)), width: 1080),
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.low,
-            ),
-          )
+          Image(image: ResizeImage(FileImage(File(widget.wallpaper!)), width: 1080), fit: BoxFit.cover, filterQuality: FilterQuality.low)
         else
           Container(
             decoration: const BoxDecoration(
@@ -640,10 +632,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ),
             ),
           ),
-        // Blur only the wallpaper image; BackdropFilter over the whole screen
-        // forces expensive off-screen compositing of every scrolling UI layer.
-        Container(
-          color: Colors.black.withValues(alpha: widget.wallpaper != null ? widget.opacity : 0.0),
+        BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
+          child: Container(
+            color: Colors.black.withValues(alpha: widget.wallpaper != null ? widget.opacity : 0.0),
+          ),
         ),
         Scaffold(
           backgroundColor: Colors.transparent,
@@ -1215,46 +1208,46 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Widget _buildMiniAudioBar() {
-    // The mini music surface must not overlay the Video list: taps near the
-    // bottom of that list could otherwise open VinylAudioPlayer instead of video.
     if (_navIndex != 1) return const SizedBox.shrink();
     return ValueListenableBuilder<String?>(
       valueListenable: GlobalAudio.currentTitle,
       builder: (_, title, __) {
         if (title == null) return const SizedBox.shrink();
         return Container(
-            height: 58,
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: const Color(0xE6000000),
-              borderRadius: BorderRadius.circular(30),
-              border: Border.all(color: widget.accent.withValues(alpha: 0.45)),
-            ),
-            child: Row(
-              children: [
-                _MiniPlayingBars(color: widget.accent),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      if (GlobalAudio.isPrivateTrack.value) return;
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => VinylAudioPlayer(
-                            accent: widget.accent,
-                            wall: widget.wallpaper,
-                            opacity: widget.opacity,
-                            blur: widget.blur,
-                            favIds: _favIds,
-                            songArts: _songArts,
-                            onToggleFav: _toggleFav,
-                          ),
+          height: 58,
+          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: const Color(0xE6000000),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: widget.accent.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            children: [
+              _MiniPlayingBars(color: widget.accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () {
+                    if (GlobalAudio.isPrivateTrack.value) return;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => VinylAudioPlayer(
+                          accent: widget.accent,
+                          wall: widget.wallpaper,
+                          opacity: widget.opacity,
+                          blur: widget.blur,
+                          favIds: _favIds,
+                          songArts: _songArts,
+                          onToggleFav: _toggleFav,
                         ),
-                      );
-                    },
+                      ),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Text(
                       title,
                       maxLines: 1,
@@ -1263,31 +1256,39 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-                StreamBuilder<ja.PlayerState>(
-                  stream: GlobalAudio.player.playerStateStream,
-                  builder: (_, snap) {
-                    final playing = snap.data?.playing ?? false;
-                    return IconButton(
-                      icon: Icon(playing ? Icons.pause_circle : Icons.play_circle, color: widget.accent, size: 32),
-                      onPressed: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(),
-                    );
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.skip_next, color: Colors.white, size: 26),
-                  onPressed: GlobalAudio.isPrivateTrack.value ? null : GlobalAudio.next,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white70, size: 22),
-                  tooltip: 'Stop & Close',
-                  onPressed: GlobalAudio.stopAndClose,
-                ),
-              ],
-            ),
-          );
+              ),
+              StreamBuilder<ja.PlayerState>(
+                stream: GlobalAudio.player.playerStateStream,
+                builder: (_, snap) {
+                  final playing = snap.data?.playing ?? false;
+                  return IconButton(
+                    icon: Icon(playing ? Icons.pause_circle : Icons.play_circle, color: widget.accent, size: 32),
+                    onPressed: () {
+                      if (playing) {
+                        unawaited(GlobalAudio.player.pause());
+                      } else {
+                        unawaited(GlobalAudio.player.play());
+                      }
+                    },
+                  );
+                },
+              ),
+              IconButton(
+                icon: const Icon(Icons.skip_next, color: Colors.white, size: 26),
+                onPressed: GlobalAudio.isPrivateTrack.value ? null : GlobalAudio.next,
+              ),
+              IconButton(
+                icon: const Icon(Icons.close, color: Colors.white70, size: 22),
+                tooltip: 'Stop & Close',
+                onPressed: () => unawaited(GlobalAudio.stopAndClose()),
+              ),
+            ],
+          ),
+        );
       },
     );
   }
+
         }
         class _MiniPlayingBars extends StatefulWidget {
   final Color color;
@@ -1668,7 +1669,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
+        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
@@ -2025,7 +2026,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
+        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),

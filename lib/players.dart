@@ -1143,16 +1143,14 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     final points = _activePointers.values.take(2).toList(growable: false);
     final startDistance = _pinchStartDistance!;
     if (startDistance <= 0) return;
-    final scale = ((points[0] - points[1]).distance / startDistance).clamp(0.25, 4.0).toDouble();
-    final currentScale = _pinchStartMatrix!.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
-    final targetScale = (currentScale * scale).clamp(1.0, 4.0).toDouble();
-    final focal = Offset((points[0].dx + points[1].dx) / 2, (points[0].dy + points[1].dy) / 2);
-    final transform = Matrix4.identity()
-      ..translate(focal.dx, focal.dy)
-      ..scale(targetScale / currentScale)
-      ..translate(-focal.dx, -focal.dy)
-      ..multiply(_pinchStartMatrix!.clone());
-    _zoomController.value = transform;
+    final distanceScale = (points[0] - points[1]).distance / startDistance;
+    final startScale = _pinchStartMatrix!.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
+    final targetScale = (startScale * distanceScale).clamp(1.0, 4.0).toDouble();
+
+    // Transform is aligned to the video centre. Applying a clean uniform scale
+    // avoids mixing screen-space pointer coordinates with the child's local
+    // transform origin, which could cancel or offset the zoom on some devices.
+    _zoomController.value = Matrix4.identity()..scale(targetScale);
   }
 
   void _handlePointerEnd(PointerEvent event) {
@@ -1192,8 +1190,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   int _vidSleepMode = 0;
   final List<StreamSubscription> _subsList = [];
   var _subs = [];
-  
-  
+  final List<Map<String, dynamic>> _embeddedCapturedSubs = <Map<String, dynamic>>[];
+  String _lastEmbeddedSubtitle = '';
+
   String _subtitleText = '';
   String _title = '';
   Set<String> _localFavIds = {};
@@ -1290,6 +1289,25 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         setState(() { if (_subs.isNotEmpty) _subtitleText = found ?? ''; });
       }
     }));
+    _subsList.add(_player.stream.subtitle.listen((lines) {
+      if (!mounted) return;
+      final text = lines.isNotEmpty ? lines.first.replaceAll(RegExp(r'<[^>]*>'), '').trim() : '';
+      if (text == _lastEmbeddedSubtitle) return;
+      final nowMs = _pos.inMilliseconds;
+      if (_embeddedCapturedSubs.isNotEmpty) {
+        final previous = _embeddedCapturedSubs.last;
+        final previousStart = (previous['start'] as int?) ?? 0;
+        previous['end'] = max(previousStart + 250, nowMs);
+      }
+      _lastEmbeddedSubtitle = text;
+      if (text.isNotEmpty) {
+        _embeddedCapturedSubs.add(<String, dynamic>{
+          'start': nowMs,
+          'end': nowMs + 5000,
+          'text': text,
+        });
+      }
+    }));
     _subsList.add(_player.stream.duration.listen((d) {
       if (mounted && d > Duration.zero) setState(() => _dur = d);
     }));
@@ -1363,6 +1381,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   }
 
   Future<void> _loadVideo(int i) async {
+    _activePointers.clear();
+    _pinchStartDistance = null;
+    _pinchStartMatrix = null;
     _zoomController.value = Matrix4.identity();
     File? f = widget.file;
     if (widget.videos.isNotEmpty) {
@@ -1381,6 +1402,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       _pos = Duration.zero;
       _dur = Duration.zero;
       _subs.clear();
+      _embeddedCapturedSubs.clear();
+      _lastEmbeddedSubtitle = '';
       _subtitleText = '';
       _audioSyncOffsetSec = 0.0;
     });
@@ -1481,6 +1504,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
       setState(() {
         _subs = parsed;
+        _embeddedCapturedSubs.clear();
+        _lastEmbeddedSubtitle = '';
         _externalSubtitleName = file.path.split(Platform.pathSeparator).last;
         _subtitleText = '';
       });
@@ -1491,11 +1516,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   }
 
   Future<void> _convertSubtitleToHinglish() async {
-    if (_subs.isEmpty || _externalSubtitleName == null) {
-      _showToast('Embedded subtitles are not text-accessible; load an external SRT/VTT file');
+    final sourceSubs = _subs.isNotEmpty ? _subs : _embeddedCapturedSubs;
+    if (sourceSubs.isEmpty) {
+      _showToast('Play from the beginning with embedded subtitles enabled to capture text');
       return;
     }
-    final sourceLines = _subs.map((e) => (e['text'] ?? '').toString()).where((e) => e.trim().isNotEmpty).toList();
+    final sourceLines = sourceSubs.map((e) => (e['text'] ?? '').toString()).where((e) => e.trim().isNotEmpty).toList();
     if (sourceLines.isEmpty) {
       _showToast('No subtitle text found');
       return;
@@ -1545,7 +1571,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         convertedByText[line] = hindiText.toPlainEnglishFromDevanagari();
       }
 
-      final convertedSubs = _subs.map((entry) {
+      final convertedSubs = sourceSubs.map((entry) {
         final copy = Map<String, dynamic>.from(entry as Map);
         final originalText = (copy['text'] ?? '').toString();
         copy['text'] = convertedByText[originalText] ?? originalText;
@@ -1553,12 +1579,15 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       }).toList();
 
       if (!mounted) return;
+      try { await _player.setSubtitleTrack(SubtitleTrack.no()); } catch (_) {}
+      if (!mounted) return;
       setState(() {
         _subs = convertedSubs;
+        _externalSubtitleName ??= 'Embedded subtitles (Hinglish)';
         _subtitleText = '';
       });
       Navigator.of(context, rootNavigator: true).pop();
-      _showToast('Subtitles converted to Hinglish');
+      _showToast('Captured subtitles converted to Hinglish');
     } catch (e) {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
@@ -1685,6 +1714,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       onTap: () {
                         setState(() {
                           _subs.clear();
+                          _embeddedCapturedSubs.clear();
+                          _lastEmbeddedSubtitle = '';
                           _subtitleText = '';
                           _externalSubtitleName = null;
                         });
@@ -1708,6 +1739,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       onTap: () {
                         setState(() {
                           _subs.clear();
+                          _embeddedCapturedSubs.clear();
+                          _lastEmbeddedSubtitle = '';
                           _subtitleText = '';
                           _externalSubtitleName = null;
                         });
@@ -1722,7 +1755,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       ListTile(
                         dense: true,
                         title: Text(_externalSubtitleName!, style: const TextStyle(color: Colors.white)),
-                        subtitle: const Text('External subtitle', style: TextStyle(color: Colors.white54)),
+                        subtitle: Text(_externalSubtitleName!.startsWith('Embedded') ? 'Converted embedded subtitle' : 'External subtitle', style: const TextStyle(color: Colors.white54)),
                         trailing: Icon(Icons.check_circle, color: widget.accent),
                         onTap: () {
                           _player.setSubtitleTrack(SubtitleTrack.no());
@@ -1735,7 +1768,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       title: const Text('Convert to Hinglish', style: TextStyle(color: Colors.white)),
                       subtitle: Text(
                         _externalSubtitleName == null
-                            ? 'Available for loaded external subtitles'
+                            ? (_embeddedCapturedSubs.isEmpty
+                                ? 'Play from the beginning to capture embedded lines'
+                                : '${_embeddedCapturedSubs.length} embedded lines captured; convert to Hinglish')
                             : 'Translate to Hindi and show in Roman script',
                         style: const TextStyle(color: Colors.white54, fontSize: 11),
                       ),

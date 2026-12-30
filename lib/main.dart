@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:video_thumbnail/video_thumbnail.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -122,6 +123,10 @@ class _PlayitAppState extends State<PlayitApp> {
       _fontRoundness = p.getDouble('font_roundness') ?? 0.5;
     });
     GlobalAudio.wallPath = _wallpaper;
+    final videoWall = p.getString('app_wall_video');
+    GlobalAudio.appWallpaperVideoPath.value = (videoWall != null && File(videoWall).existsSync()) ? videoWall : null;
+    final mediaWall = p.getString('media_control_wall');
+    GlobalAudio.mediaControlWallPath = (mediaWall != null && File(mediaWall).existsSync()) ? mediaWall : null;
   }
 
   Future<void> _saveFont(String family, double width, double weight, double roundness) async {
@@ -192,6 +197,49 @@ class _PlayitAppState extends State<PlayitApp> {
       ),
     );
   }
+}
+
+class _AppVideoWallpaper extends StatefulWidget {
+  final String path;
+  const _AppVideoWallpaper({super.key, required this.path});
+  @override
+  State<_AppVideoWallpaper> createState() => _AppVideoWallpaperState();
+}
+
+class _AppVideoWallpaperState extends State<_AppVideoWallpaper> {
+  late final Player _player;
+  late final VideoController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _player = Player();
+    _controller = VideoController(_player);
+    _startMutedLoop();
+  }
+
+  Future<void> _startMutedLoop() async {
+    try {
+      await _player.setVolume(0);
+      await _player.setPlaylistMode(PlaylistMode.loop);
+      await _player.open(Media(widget.path), play: true);
+    } catch (error) {
+      debugPrint('PLAYit Pro app video wallpaper failed: $error');
+    }
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Video(
+        controller: _controller,
+        fit: BoxFit.cover,
+        controls: NoVideoControls,
+      );
 }
 
 class HomeShell extends StatefulWidget {
@@ -620,22 +668,33 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (widget.wallpaper != null)
-          Image(image: ResizeImage(FileImage(File(widget.wallpaper!)), width: 1080), fit: BoxFit.cover, filterQuality: FilterQuality.low)
-        else
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xE6000000), Color(0xE6000000)],
+        ValueListenableBuilder<String?>(
+          valueListenable: GlobalAudio.appWallpaperVideoPath,
+          builder: (_, videoPath, __) {
+            if (videoPath != null && File(videoPath).existsSync()) {
+              return _AppVideoWallpaper(key: ValueKey(videoPath), path: videoPath);
+            }
+            if (widget.wallpaper != null) {
+              return Image(image: ResizeImage(FileImage(File(widget.wallpaper!)), width: 1080), fit: BoxFit.cover, filterQuality: FilterQuality.low);
+            }
+            return Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xE6000000), Color(0xE6000000)],
+                ),
               ),
-            ),
-          ),
+            );
+          },
+        ),
         BackdropFilter(
           filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
-          child: Container(
-            color: Colors.black.withValues(alpha: widget.wallpaper != null ? widget.opacity : 0.0),
+          child: ValueListenableBuilder<String?>(
+            valueListenable: GlobalAudio.appWallpaperVideoPath,
+            builder: (_, videoPath, __) => Container(
+              color: Colors.black.withValues(alpha: (widget.wallpaper != null || videoPath != null) ? widget.opacity : 0.0),
+            ),
           ),
         ),
         Scaffold(

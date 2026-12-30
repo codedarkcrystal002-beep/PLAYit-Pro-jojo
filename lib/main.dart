@@ -1209,7 +1209,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                           if (!isVid && GlobalAudio.songVideoCovers.containsKey(item.id))
                             ListTile(
-                              leading: const Icon(Icons.hide_video_outlined, color: Colors.redAccent),
+                              leading: const Icon(Icons.remove_circle_outline, color: Colors.redAccent),
                               title: const Text('Remove Cover Video'),
                               onTap: () {
                                 Navigator.pop(ctx);

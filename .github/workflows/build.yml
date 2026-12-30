@@ -84,6 +84,7 @@ jobs:
                   app_tag = app_tag[:-1] + ' android:label="プレイイット プロ">'
               text = text[:app_match.start()] + app_tag + text[app_match.end():]
           permissions = (
+              '    <uses-permission android:name="android.permission.INTERNET"/>\n'
               '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>\n'
@@ -111,6 +112,7 @@ jobs:
           )
 
           permission_list = [
+              "INTERNET",
               "WAKE_LOCK",
               "FOREGROUND_SERVICE",
               "FOREGROUND_SERVICE_MEDIA_PLAYBACK",

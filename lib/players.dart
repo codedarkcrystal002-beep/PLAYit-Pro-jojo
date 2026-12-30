@@ -822,7 +822,9 @@ class GlobalAudio {
     await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.all);
     await player.setShuffleModeEnabled(playMode == 2);
     await applyEqualizer();
-    await player.play();
+    unawaited(player.play().catchError((Object error) {
+      debugPrint('PLAYit Pro: playback failed: $error');
+    }));
   }
 
   static Future<void> refreshNotificationArtwork() async {

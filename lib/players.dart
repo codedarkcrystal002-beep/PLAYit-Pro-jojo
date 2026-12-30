@@ -1346,6 +1346,17 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   final Map<String, String> _hinglishTranslationCache = <String, String>{};
   int _subtitleTranslationToken = 0;
   bool _hinglishPreparing = false;
+  // Bumped whenever the video or subtitle selection changes, so a slow model
+  // download cannot enable Hinglish for something the user has moved on from.
+  int _hinglishRequestId = 0;
+  final Set<String> _hinglishPrefetching = <String>{};
+  // Translations still running, so dispose() can close the translator after them.
+  final Set<Future<void>> _pendingTranslations = <Future<void>>{};
+  // Blocks new translation calls as soon as this State starts disposing.
+  bool _hinglishDisposing = false;
+  // Shared by all player screens so only one model download runs at a time.
+  static Future<void>? _modelDownload;
+  static String _modelStatus = '';
   double _zoomScale = 1.0;
   int _zoomPercent = 100;
   bool _showZoomIndicator = false;
@@ -1518,54 +1529,132 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
   bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);
 
+  Future<void> _downloadHinglishModels() async {
+    for (final language in <TranslateLanguage>[
+      TranslateLanguage.english,
+      TranslateLanguage.hindi,
+    ]) {
+      final code = language.bcpCode;
+      if (await _translationModelManager.isModelDownloaded(code)) continue;
+      final name = language == TranslateLanguage.hindi ? 'Hindi' : 'English';
+      _modelStatus = 'Downloading $name translation model…';
+      if (mounted) _showToast(_modelStatus, duration: null);
+      final success = await _translationModelManager
+          .downloadModel(code, isWifiRequired: false)
+          .timeout(
+            const Duration(minutes: 5),
+            onTimeout: () => throw TimeoutException(
+                '$name model is taking too long. Tap again to retry'),
+          );
+      if (!success || !await _translationModelManager.isModelDownloaded(code)) {
+        throw StateError('$name model download did not complete');
+      }
+    }
+  }
+
   Future<void> _prepareHinglishTranslation() async {
     if (_hinglishTranslator != null) return;
-    // A second subtitle cue may arrive while the first one is downloading.
-    // Wait for that same preparation instead of returning with a null translator.
-    while (_hinglishPreparing) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      if (_hinglishTranslator != null) return;
+    // Every caller awaits the same download. It is cleared when it finishes,
+    // so a failed attempt can be retried.
+    await (_modelDownload ??= _downloadHinglishModels().whenComplete(() {
+      _modelDownload = null;
+      _modelStatus = '';
+    }));
+    if (!mounted) return;
+    _hinglishTranslator ??= OnDeviceTranslator(
+      sourceLanguage: TranslateLanguage.english,
+      targetLanguage: TranslateLanguage.hindi,
+    );
+  }
+
+  String _shortError(Object error) {
+    final text = error is PlatformException
+        ? (error.message ?? error.code)
+        : error.toString();
+    return text.length > 160 ? '${text.substring(0, 160)}…' : text;
+  }
+
+  void _cacheHinglish(String source, String converted) {
+    // Bound memory use for long films with many unique subtitle cues.
+    if (_hinglishTranslationCache.length >= 500) _hinglishTranslationCache.clear();
+    _hinglishTranslationCache[source] = converted;
+  }
+
+  Future<String> _translateCue(OnDeviceTranslator translator, String text) async {
+    // Do not start work with a translator after this player begins disposing.
+    if (_hinglishDisposing || !mounted) {
+      throw StateError('Hinglish translator is no longer available');
     }
-    if (_hinglishTranslator != null) return;
-    _hinglishPreparing = true;
+    final request = translator.translateText(text);
+    // This companion future always settles successfully and lets dispose()
+    // wait for the native ML Kit request even when translation itself fails.
+    final settled = request.then<void>((_) {}, onError: (Object _) {});
+    _pendingTranslations.add(settled);
     try {
-      // Download both required ML Kit language models explicitly. The previous
-      // implementation only constructed the translator, so the first real
-      // translation could fail while Google Play services tried to fetch them.
-      for (final language in <TranslateLanguage>[
-        TranslateLanguage.english,
-        TranslateLanguage.hindi,
-      ]) {
-        final code = language.bcpCode;
-        final downloaded = await _translationModelManager.isModelDownloaded(code);
-        if (!downloaded) {
-          await _translationModelManager.downloadModel(code, isWifiRequired: false);
-        }
-        final ready = await _translationModelManager.isModelDownloaded(code);
-        if (!ready) {
-          throw StateError('The $code translation model is not available yet.');
-        }
-      }
-      _hinglishTranslator = OnDeviceTranslator(
-        sourceLanguage: TranslateLanguage.english,
-        targetLanguage: TranslateLanguage.hindi,
-      );
+      return await request;
     } finally {
-      _hinglishPreparing = false;
+      await settled;
+      _pendingTranslations.remove(settled);
+    }
+  }
+
+  Future<void> _closeHinglishTranslator(OnDeviceTranslator translator) async {
+    // dispose() blocks new requests first, so keep draining until every
+    // request already started by this player has fully settled.
+    while (_pendingTranslations.isNotEmpty) {
+      await Future.wait(_pendingTranslations.toList());
+    }
+    try {
+      await translator.close();
+    } catch (error) {
+      debugPrint('PLAYit Pro translator close failed: $error');
+    }
+  }
+
+  // External files give us the upcoming cues, so translate a few in advance
+  // to keep them in step with the video.
+  Future<void> _prefetchHinglish(int positionMs) async {
+    final translator = _hinglishTranslator;
+    if (translator == null) return;
+    final upcoming = _subs
+        .where((sub) => sub['start'] > positionMs)
+        .take(3)
+        .map<String>((sub) => (sub['text'] as String).trim())
+        .toList();
+    for (final text in upcoming) {
+      // Never call a translator that dispose() has already closed.
+      if (!mounted) return;
+      if (text.isEmpty ||
+          _containsDevanagari(text) ||
+          _hinglishTranslationCache.containsKey(text) ||
+          !_hinglishPrefetching.add(text)) {
+        continue;
+      }
+      try {
+        final hindi = await _translateCue(translator, text);
+        _cacheHinglish(text, _toHinglish(hindi));
+      } catch (error) {
+        debugPrint('PLAYit Pro Hinglish prefetch failed: $error');
+      } finally {
+        _hinglishPrefetching.remove(text);
+      }
     }
   }
 
   Future<void> _updateSubtitleText(String raw) async {
     final cleaned = raw.trim();
-    final token = ++_subtitleTranslationToken;
     if (cleaned.isEmpty) {
+      _subtitleTranslationToken++;
       if (mounted && _subtitleText.isNotEmpty) setState(() => _subtitleText = '');
       _rawSubtitleText = '';
       return;
     }
     if (!_hinglishSubtitleEnabled) return;
+    // The same cue arrives from more than one source. Return before touching
+    // the token, otherwise the repeat cancels the translation in progress.
     if (cleaned == _rawSubtitleText) return;
     _rawSubtitleText = cleaned;
+    final token = ++_subtitleTranslationToken;
     try {
       String converted;
       if (_containsDevanagari(cleaned)) {
@@ -1573,12 +1662,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       } else {
         converted = _hinglishTranslationCache[cleaned] ?? '';
         if (converted.isEmpty) {
+          // Do not leave the previous cue on screen while translating.
+          if (mounted && _subtitleText.isNotEmpty) setState(() => _subtitleText = '');
           await _prepareHinglishTranslation();
-          final hindi = await _hinglishTranslator!.translateText(cleaned);
+          if (!mounted) return;
+          final hindi = await _translateCue(_hinglishTranslator!, cleaned);
           converted = _toHinglish(hindi);
-          _hinglishTranslationCache[cleaned] = converted;
-          // Bound memory use for long films with many unique subtitle cues.
-          if (_hinglishTranslationCache.length > 500) _hinglishTranslationCache.clear();
+          _cacheHinglish(cleaned, converted);
         }
       }
       if (mounted && token == _subtitleTranslationToken && converted != _subtitleText) {
@@ -1588,7 +1678,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       debugPrint('PLAYit Pro Hinglish translation failed: $error');
       if (mounted && token == _subtitleTranslationToken) {
         setState(() => _subtitleText = cleaned);
-        _showToast('Hinglish translation failed. Check internet, then retry model download.');
+        _showToast('Hinglish translation failed: ${_shortError(error)}',
+            duration: const Duration(seconds: 4));
       }
     }
   }
@@ -1616,8 +1707,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         for (final sub in _subs) {
           if (ms >= sub['start'] && ms <= sub['end']) { found = sub['text']; break; }
         }
-        if (_hinglishSubtitleEnabled && (found ?? '') != _rawSubtitleText) {
+        if (_hinglishSubtitleEnabled && (found ?? '').trim() != _rawSubtitleText) {
           unawaited(_updateSubtitleText(found ?? ''));
+          unawaited(_prefetchHinglish(ms));
         } else if (!_hinglishSubtitleEnabled && (found ?? '') != _subtitleText) {
           setState(() => _subtitleText = found ?? '');
         }
@@ -1729,6 +1821,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       _subtitleText = '';
       _rawSubtitleText = '';
       _hinglishSubtitleEnabled = false;
+      _hinglishRequestId++;
+      _subtitleTranslationToken++;
       _audioSyncOffsetSec = 0.0;
     });
     try {
@@ -1746,10 +1840,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   }
 
 
-  void _showToast(String msg) {
+  void _showToast(String msg, {Duration? duration = const Duration(seconds: 1)}) {
     _toastTimer?.cancel();
     setState(() => _toastMsg = msg);
-    _toastTimer = Timer(const Duration(seconds: 1), () {
+    // A null duration keeps the message up, for model download status.
+    if (duration == null) return;
+    _toastTimer = Timer(duration, () {
       if (mounted) setState(() => _toastMsg = null);
     });
   }
@@ -1785,6 +1881,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   int _parseSrtTime(String raw) {
     final clean = raw.trim().replaceAll(',', '.');
     final parts = clean.split(':');
+    // WebVTT allows MM:SS.mmm with no hour field.
+    if (parts.length == 2) parts.insert(0, '0');
     if (parts.length != 3) return 0;
     final h = int.tryParse(parts[0]) ?? 0;
     final m = int.tryParse(parts[1]) ?? 0;
@@ -1815,7 +1913,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         final arrowParts = timeLine.split('-->');
         if (arrowParts.length != 2) continue;
         final startMs = _parseSrtTime(arrowParts[0]);
-        final endMs = _parseSrtTime(arrowParts[1].split(' ').first);
+        final endMs = _parseSrtTime(arrowParts[1].trim().split(RegExp(r'\s+')).first);
         final textLines = lines.skip(lines.indexOf(timeLine) + 1).join('\n').trim();
         if (textLines.isNotEmpty) {
           parsed.add({
@@ -1831,10 +1929,19 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         _externalSubtitleName = file.path.split(Platform.pathSeparator).last;
         _subtitleText = '';
         _rawSubtitleText = '';
+        // Invalidate any pending enable/preparation or translation work that
+        // belonged to the previously selected subtitle.
+        _hinglishRequestId++;
+        _subtitleTranslationToken++;
       });
       if (_player.platform is NativePlayer) {
         await _player.setSubtitleTrack(SubtitleTrack.no());
         await (_player.platform as NativePlayer).setProperty('sub-visibility', 'no');
+      }
+      final lowerPath = file.path.toLowerCase();
+      if (parsed.isEmpty && (lowerPath.endsWith('.ass') || lowerPath.endsWith('.ssa'))) {
+        await _player.setSubtitleTrack(
+            SubtitleTrack.uri(file.uri.toString(), title: _externalSubtitleName));
       }
       _showToast(parsed.isNotEmpty ? 'Subtitle loaded (${parsed.length} lines)' : 'Subtitle applied');
     } catch (_) {
@@ -1960,6 +2067,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                           _rawSubtitleText = '';
                           _externalSubtitleName = null;
                           _hinglishSubtitleEnabled = false;
+                          _hinglishRequestId++;
+                          _subtitleTranslationToken++;
                         });
                         _player.setSubtitleTrack(SubtitleTrack.no());
                         if (_player.platform is NativePlayer) {
@@ -1985,6 +2094,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                           _rawSubtitleText = '';
                           _externalSubtitleName = null;
                           _hinglishSubtitleEnabled = false;
+                          _hinglishRequestId++;
+                          _subtitleTranslationToken++;
                         });
                         _player.setSubtitleTrack(track);
                         if (_player.platform is NativePlayer) {
@@ -2000,7 +2111,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                         subtitle: const Text('External subtitle', style: TextStyle(color: Colors.white54)),
                         trailing: Icon(Icons.check_circle, color: widget.accent),
                         onTap: () {
-                          _player.setSubtitleTrack(SubtitleTrack.no());
+                          // ASS/SSA are drawn by the player track, so leave it on.
+                          // Parsed files use the overlay, with the player track off.
+                          if (_subs.isNotEmpty) {
+                            _player.setSubtitleTrack(SubtitleTrack.no());
+                          }
                           Navigator.pop(ctx);
                         },
                       ),
@@ -2010,11 +2125,21 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       subtitle: const Text('Translate English/Hindi subtitles into natural Roman Hinglish', style: TextStyle(color: Colors.white54)),
                       trailing: Icon(Icons.translate_rounded, color: widget.accent),
                       onTap: () async {
-                        if (_hinglishPreparing) return;
-                        _showToast('Preparing offline Hinglish translation…');
+                        if (_hinglishPreparing) {
+                          _showToast(_modelStatus.isEmpty ? 'Preparing Hinglish…' : _modelStatus,
+                              duration: const Duration(seconds: 3));
+                          return;
+                        }
+                        _hinglishPreparing = true;
+                        final requestId = ++_hinglishRequestId;
+                        _showToast('Preparing offline Hinglish translation…', duration: null);
                         try {
                           await _prepareHinglishTranslation();
                           if (!mounted) return;
+                          if (requestId != _hinglishRequestId) {
+                            _showToast('Translation model ready');
+                            return;
+                          }
                           setState(() {
                             _hinglishSubtitleEnabled = true;
                             _subtitleText = '';
@@ -2028,11 +2153,26 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                             // Hide MPV's native text while the converted Flutter overlay is active.
                             await (_player.platform as NativePlayer).setProperty('sub-visibility', 'no');
                           }
-                          Navigator.pop(ctx);
+                          if (!mounted) return;
+                          // Convert the cue already on screen, e.g. while paused.
+                          if (_subs.isEmpty) {
+                            unawaited(_updateSubtitleText(_player.state.subtitle
+                                .where((line) => line.trim().isNotEmpty)
+                                .join('\n')));
+                          }
+                          // The user may have closed the sheet during the download.
+                          if (ctx.mounted && (ModalRoute.of(ctx)?.isCurrent ?? false)) {
+                            Navigator.pop(ctx);
+                          }
                           _showToast('Hinglish conversion enabled');
                         } catch (error) {
-                          _showToast('Model download failed. Check internet and Google Play services.');
+                          if (mounted) {
+                            _showToast('Model download failed: ${_shortError(error)}. Tap to retry.',
+                                duration: const Duration(seconds: 5));
+                          }
                           debugPrint('PLAYit Pro translation model setup failed: $error');
+                        } finally {
+                          _hinglishPreparing = false;
                         }
                       },
                     ),
@@ -2574,13 +2714,16 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
   @override
   void dispose() {
+    _hinglishDisposing = true;
     WidgetsBinding.instance.removeObserver(this);
     unawaited(ScreenBrightness().resetApplicationScreenBrightness().catchError((_) {}));
     _hideTimer?.cancel();
     _toastTimer?.cancel();
     _vidSleepTimer?.cancel();
     _zoomIndicatorTimer?.cancel();
-    _hinglishTranslator?.close();
+    final translator = _hinglishTranslator;
+    _hinglishTranslator = null;
+    if (translator != null) unawaited(_closeHinglishTranslator(translator));
     for (final s in _subsList) {
       s.cancel();
     }
@@ -2705,6 +2848,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       controller: _videoCtrl,
                       fit: _fit,
                       controls: NoVideoControls,
+                      subtitleViewConfiguration: SubtitleViewConfiguration(
+                        visible: !_hinglishSubtitleEnabled,
+                      ),
                     ),
                   ),
                   if (_nightMode)

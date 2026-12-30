@@ -722,6 +722,7 @@ class AppVideoWallpaperViewState extends State<AppVideoWallpaperView>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     GlobalAudio.appWallpaperMuted.addListener(_applyWallpaperVolume);
+    GlobalAudio.currentTitle.addListener(_applyWallpaperVolume);
     GlobalAudio.videoPlaybackActive.addListener(_applyWallpaperVolume);
     _player = Player();
     _controller = VideoController(_player);
@@ -736,7 +737,7 @@ class AppVideoWallpaperViewState extends State<AppVideoWallpaperView>
     try {
       await _player.setVolume(
         (GlobalAudio.appWallpaperMuted.value ||
-                GlobalAudio.player.playing ||
+                GlobalAudio.currentTitle.value != null ||
                 GlobalAudio.videoPlaybackActive.value)
             ? 0
             : 100,
@@ -752,7 +753,7 @@ class AppVideoWallpaperViewState extends State<AppVideoWallpaperView>
     try {
       await _player.setVolume(
         (GlobalAudio.appWallpaperMuted.value ||
-                GlobalAudio.player.playing ||
+                GlobalAudio.currentTitle.value != null ||
                 GlobalAudio.videoPlaybackActive.value)
             ? 0
             : 100,
@@ -797,6 +798,7 @@ class AppVideoWallpaperViewState extends State<AppVideoWallpaperView>
     _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
     GlobalAudio.appWallpaperMuted.removeListener(_applyWallpaperVolume);
+    GlobalAudio.currentTitle.removeListener(_applyWallpaperVolume);
     GlobalAudio.videoPlaybackActive.removeListener(_applyWallpaperVolume);
     _musicStateSubscription?.cancel();
     _player.dispose();
@@ -833,12 +835,18 @@ class AppWallpaperBackground extends StatelessWidget {
       builder: (_, videoPath, __) {
         final validVideo = videoPath != null && File(videoPath).existsSync();
         final validImage = !validVideo && wall != null && File(wall!).existsSync();
+        // Only the top-most route may own a wallpaper video player. The
+        // previous route remains mounted under pushed screens; allowing both
+        // backgrounds to create media_kit Players caused duplicate wallpaper
+        // audio when opening Privacy Folder, Recycle Bin, or the music player.
+        final routeIsVisible = ModalRoute.of(context)?.isCurrent ?? true;
+        final showWallpaper = routeIsVisible;
         return Stack(
           fit: StackFit.expand,
           children: [
-            if (validVideo)
+            if (validVideo && showWallpaper)
               AppVideoWallpaperView(key: ValueKey(videoPath), path: videoPath!)
-            else if (validImage)
+            else if (validImage && showWallpaper)
               Image(
                 image: ResizeImage(FileImage(File(wall!)), width: 1080),
                 fit: BoxFit.cover,
@@ -846,14 +854,15 @@ class AppWallpaperBackground extends StatelessWidget {
               )
             else
               const ColoredBox(color: Color(0xE6000000)),
-            BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-              child: ColoredBox(
-                color: Colors.black.withValues(
-                  alpha: (validVideo || validImage) ? opacity : 0.0,
+            if (showWallpaper)
+              BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: ColoredBox(
+                  color: Colors.black.withValues(
+                    alpha: (validVideo || validImage) ? opacity : 0.0,
+                  ),
                 ),
               ),
-            ),
             child,
           ],
         );
@@ -944,7 +953,6 @@ class GlobalAudio {
     index = idx;
     final song = list[idx];
     currentSong.value = song;
-    currentTitle.value = null;
     currentTitle.value = song.title ?? 'Unknown Track';
     isPrivateTrack.value = false;
     final f = await song.originFile ?? await song.file;
@@ -1051,7 +1059,6 @@ class GlobalAudio {
     queue = [];
     index = 0;
     currentSong.value = null;
-    currentTitle.value = null;
     currentTitle.value = title;
     isPrivateTrack.value = true;
     try {

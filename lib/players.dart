@@ -1435,6 +1435,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _idx = widget.initialIndex;
     _localFavIds = Set<String>.from(widget.favIds);
+    // Keep app-wallpaper audio paused for the entire foreground video-player
+    // screen, including while the video itself is paused. Resume only on close.
+    GlobalAudio.videoPlaybackActive.value = true;
     _player = Player();
     unawaited(_attachEmbeddedSubtitleObserver());
     if (_player.platform is NativePlayer) {
@@ -1784,7 +1787,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       if (mounted && d > Duration.zero) setState(() => _dur = d);
     }));
     _subsList.add(_player.stream.playing.listen((pl) {
-      GlobalAudio.videoPlaybackActive.value = pl;
       if (mounted) setState(() => _playing = pl);
     }));
     _subsList.add(_player.stream.tracks.listen((_) {
@@ -3233,32 +3235,88 @@ class LiveSongVideoCover extends StatefulWidget {
   State<LiveSongVideoCover> createState() => _LiveSongVideoCoverState();
 }
 
-class _LiveSongVideoCoverState extends State<LiveSongVideoCover> {
+class _LiveSongVideoCoverState extends State<LiveSongVideoCover>
+    with WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
+  Route<dynamic>? _route;
   bool _disposed = false;
+  bool _opening = false;
+  bool _opened = false;
+  bool _showCover = true;
+
+  late final void Function(bool) _routeListener = (keepWallpaper) {
+    if (!mounted || _showCover == keepWallpaper) return;
+    setState(() => _showCover = keepWallpaper);
+    if (keepWallpaper) {
+      unawaited(_start());
+    } else {
+      unawaited(_player.pause());
+    }
+  };
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _player = Player();
     _controller = VideoController(_player);
-    _start();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      if (_route != null) playitRouteObserver.unsubscribe(_route!, _routeListener);
+      _route = route;
+      if (route != null) {
+        playitRouteObserver.subscribe(route, _routeListener);
+        _showCover = route.isCurrent;
+      }
+    }
+    if (_showCover) unawaited(_start());
   }
 
   Future<void> _start() async {
+    if (_disposed || !_showCover || _opening ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    _opening = true;
     try {
       await _player.setVolume(0);
       await _player.setPlaylistMode(PlaylistMode.loop);
-      if (!_disposed) await _player.open(Media(widget.path), play: true);
+      if (_disposed || !_showCover) return;
+      if (!_opened) {
+        await _player.open(Media(widget.path), play: true);
+        _opened = true;
+      } else if (!_player.state.playing) {
+        await _player.play();
+      }
     } catch (error) {
       debugPrint('PLAYit Pro song video cover failed: $error');
+    } finally {
+      _opening = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_player.pause());
+    } else if (state == AppLifecycleState.resumed && _showCover) {
+      Future<void>.delayed(const Duration(milliseconds: 250), () {
+        if (mounted && !_disposed) unawaited(_start());
+      });
     }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    if (_route != null) playitRouteObserver.unsubscribe(_route!, _routeListener);
     _player.dispose();
     super.dispose();
   }

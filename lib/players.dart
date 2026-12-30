@@ -904,24 +904,33 @@ class GlobalAudio {
     }
   }
 
+  static bool _isStopAndCloseRunning = false;
+
   static Future<void> stopAndClose() async {
+    if (_isStopAndCloseRunning) return;
+    _isStopAndCloseRunning = true;
     sleepTimer?.cancel();
     sleepTimer = null;
     sleepMode = 0;
     sleepRemainingSec.value = 0;
 
-    // Clear the mini-player state first so the UI closes immediately instead
-    // of waiting for the native audio player's stop transition to finish.
-    queue = [];
-    index = 0;
-    currentSong.value = null;
-    currentTitle.value = null;
-    isPrivateTrack.value = false;
-
     try {
+      // Stop active output cleanly before removing the mini-player state.
+      // Pausing first avoids tearing down the active audio session while it
+      // is still emitting playback updates.
+      if (player.playing) {
+        await player.pause();
+      }
       await player.stop();
     } catch (error) {
       debugPrint('PLAYit Pro: audio stop failed: $error');
+    } finally {
+      queue = [];
+      index = 0;
+      currentSong.value = null;
+      currentTitle.value = null;
+      isPrivateTrack.value = false;
+      _isStopAndCloseRunning = false;
     }
   }
 
@@ -1243,7 +1252,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     if (_zoomPointers.length == 2 && !_isLocked) {
       final points = _zoomPointers.values.toList(growable: false);
       _pinchStartDistance = (points[0] - points[1]).distance;
-      _pinchStartScale = _zoomController.value.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
+      _pinchStartScale = _zoomController.value.getMaxScaleOnAxis().clamp(0.25, 4.0).toDouble();
       _isPinching = _pinchStartDistance > 0;
       _pinchGestureInProgress = _isPinching;
       _hideTimer?.cancel();
@@ -1260,7 +1269,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     final distance = (points[0] - points[1]).distance;
     // Recalculate from the scale and finger distance captured at gesture start.
     // This allows the scale to move both upward and downward during the same pinch.
-    final targetScale = (_pinchStartScale * (distance / _pinchStartDistance)).clamp(1.0, 4.0).toDouble();
+    final targetScale = (_pinchStartScale * (distance / _pinchStartDistance)).clamp(0.25, 4.0).toDouble();
     _zoomScale = targetScale;
     _zoomController.value = Matrix4.identity()..scale(targetScale);
     if (mounted) setState(() { _showZoomIndicator = true; _zoomPercent = (targetScale * 100).round(); });
@@ -1272,7 +1281,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     if (_zoomPointers.length < 2) {
       _isPinching = false;
       _pinchStartDistance = 0.0;
-      _pinchStartScale = _zoomController.value.getMaxScaleOnAxis().clamp(1.0, 4.0).toDouble();
+      _pinchStartScale = _zoomController.value.getMaxScaleOnAxis().clamp(0.25, 4.0).toDouble();
       _zoomIndicatorTimer?.cancel();
       _zoomIndicatorTimer = Timer(const Duration(milliseconds: 850), () {
         if (mounted) setState(() => _showZoomIndicator = false);
@@ -1334,15 +1343,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     if (_hinglishPreparing) return;
     _hinglishPreparing = true;
     try {
-      // ML Kit downloads the Hindi model once. Translation then runs on-device.
-      await _translationModelManager.downloadModel(
-        TranslateLanguage.english.bcpCode,
-        isWifiRequired: false,
-      );
-      await _translationModelManager.downloadModel(
-        TranslateLanguage.hindi.bcpCode,
-        isWifiRequired: false,
-      );
+      // Let translateText() download the English and Hindi models on demand.
+      // Explicit pre-download here can fail before any subtitle is translated.
       _hinglishTranslator = OnDeviceTranslator(
         sourceLanguage: TranslateLanguage.english,
         targetLanguage: TranslateLanguage.hindi,
@@ -1385,7 +1387,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       debugPrint('PLAYit Pro Hinglish translation failed: $error');
       if (mounted && token == _subtitleTranslationToken) {
         setState(() => _subtitleText = cleaned);
-        _showToast('Hinglish model unavailable — showing original subtitle');
+        _showToast('Translation failed: check internet and Google Play services');
       }
     }
   }

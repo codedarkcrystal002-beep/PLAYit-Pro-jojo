@@ -1236,7 +1236,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     );
                   } else {
                     await GlobalAudio.playList(items, i);
-                    if (mounted) {
+                    if (mounted &&
+                        GlobalAudio.currentSong.value != null &&
+                        ModalRoute.of(context)?.isCurrent == true) {
                       await Navigator.push(
                         context,
                         MaterialPageRoute(

@@ -125,6 +125,7 @@ class _PlayitAppState extends State<PlayitApp> {
     GlobalAudio.wallPath = _wallpaper;
     final videoWall = p.getString('app_wall_video');
     GlobalAudio.appWallpaperVideoPath.value = (videoWall != null && File(videoWall).existsSync()) ? videoWall : null;
+    GlobalAudio.appWallpaperMuted.value = p.getBool('app_wall_video_muted') ?? true;
     final mediaWall = p.getString('media_control_wall');
     GlobalAudio.mediaControlWallPath = (mediaWall != null && File(mediaWall).existsSync()) ? mediaWall : null;
   }
@@ -206,30 +207,77 @@ class _AppVideoWallpaper extends StatefulWidget {
   State<_AppVideoWallpaper> createState() => _AppVideoWallpaperState();
 }
 
-class _AppVideoWallpaperState extends State<_AppVideoWallpaper> {
+class _AppVideoWallpaperState extends State<_AppVideoWallpaper>
+    with WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
+  bool _opening = false;
+  bool _disposed = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    GlobalAudio.appWallpaperMuted.addListener(_applyWallpaperVolume);
     _player = Player();
     _controller = VideoController(_player);
-    _startMutedLoop();
+    _startLoop();
   }
 
-  Future<void> _startMutedLoop() async {
+  Future<void> _applyWallpaperVolume() async {
+    if (_disposed) return;
     try {
-      await _player.setVolume(0);
+      await _player.setVolume(GlobalAudio.appWallpaperMuted.value ? 0 : 100);
+    } catch (error) {
+      debugPrint('PLAYit Pro wallpaper volume update failed: $error');
+    }
+  }
+
+  Future<void> _startLoop() async {
+    if (_opening || _disposed) return;
+    _opening = true;
+    try {
+      await _player.setVolume(GlobalAudio.appWallpaperMuted.value ? 0 : 100);
       await _player.setPlaylistMode(PlaylistMode.loop);
       await _player.open(Media(widget.path), play: true);
     } catch (error) {
       debugPrint('PLAYit Pro app video wallpaper failed: $error');
+    } finally {
+      _opening = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // Stop rendering/audio while the app is not visible. The same player is
+      // retained so it can resume without requiring an app restart.
+      unawaited(_player.pause());
+    } else if (state == AppLifecycleState.resumed) {
+      // media_kit may pause its texture when Android backgrounds the Activity.
+      // Explicitly re-apply volume and resume the existing looping player.
+      Future<void>.delayed(const Duration(milliseconds: 350), () async {
+        if (!mounted || _disposed ||
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+        await _applyWallpaperVolume();
+        try {
+          if (!_player.state.playing) await _player.play();
+        } catch (error) {
+          debugPrint('PLAYit Pro app video wallpaper resume failed: $error');
+          // Re-open only if the native player lost its media after backgrounding.
+          if (!_disposed && !_opening) await _startLoop();
+        }
+      });
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    GlobalAudio.appWallpaperMuted.removeListener(_applyWallpaperVolume);
     _player.dispose();
     super.dispose();
   }
@@ -1266,6 +1314,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _closeMiniAudioBar() async {
+    // Hide the bar synchronously so Android's audio-session callbacks cannot
+    // race the widget removal. The shared player is paused by stopAndClose.
+    GlobalAudio.currentTitle.value = null;
+    await GlobalAudio.stopAndClose();
+    if (mounted) setState(() {});
+  }
+
   Widget _buildMiniAudioBar() {
     // The mini music surface must not overlay the Video list: taps near the
     // bottom of that list could otherwise open VinylAudioPlayer instead of video.
@@ -1335,7 +1391,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 IconButton(
                   icon: const Icon(Icons.close, color: Colors.white70, size: 22),
                   tooltip: 'Stop & Close',
-                  onPressed: GlobalAudio.stopAndClose,
+                  onPressed: _closeMiniAudioBar,
                 ),
               ],
             ),

@@ -129,37 +129,6 @@ class _MeTabScreenState extends State<MeTabScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _pickMediaControlVideoWallpaper() async {
-    final savedPath = await _pickWallpaperVideo();
-    if (savedPath == null) return;
-    try {
-      final bytes = await video_thumb.VideoThumbnail.thumbnailData(
-        video: savedPath,
-        imageFormat: video_thumb.ImageFormat.JPEG,
-        maxWidth: 1200,
-        maxHeight: 1200,
-        timeMs: 0,
-        quality: 90,
-      );
-      if (bytes == null || bytes.isEmpty) throw StateError('Could not extract video frame');
-      final dir = await getApplicationDocumentsDirectory();
-      final frame = File('${dir.path}/media_control_video_frame_${DateTime.now().millisecondsSinceEpoch}.jpg');
-      await frame.writeAsBytes(bytes, flush: true);
-      final p = await SharedPreferences.getInstance();
-      await p.setString('media_control_wall', frame.path);
-      GlobalAudio.mediaControlWallPath = frame.path;
-      if (GlobalAudio.queue.isNotEmpty) await GlobalAudio.refreshNotificationArtwork();
-      if (mounted) setState(() {});
-    } catch (error) {
-      debugPrint('PLAYit Pro media-control wallpaper frame failed: $error');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not extract a frame from this video.')),
-        );
-      }
-    }
-  }
-
   Future<void> _pickMediaControlWallpaper() async {
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (picked == null) return;
@@ -354,14 +323,6 @@ class _MeTabScreenState extends State<MeTabScreen> {
           GlobalAudio.mediaControlWallPath == null ? 'Using app wallpaper' : 'Custom Gallery image selected',
           _pickMediaControlWallpaper,
         ),
-        const SizedBox(height: 8),
-        _card(
-          context,
-          Icons.video_library_outlined,
-          'Media Control Video Wallpaper',
-          'Uses a static frame • muted • up to 2 minutes',
-          _pickMediaControlVideoWallpaper,
-        ),
         if (GlobalAudio.mediaControlWallPath != null)
           Align(
             alignment: Alignment.centerRight,
@@ -540,28 +501,98 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
     widget.onRefreshMain();
   }
 
+  Future<void> _emptyBin() async {
+    if (_items.isEmpty) return;
+    final snapshot = List<String>.from(_items);
+    final mediaIds = <String>{};
+    final directlyDeleted = <String>{};
+    final failedDirect = <String>{};
+
+    // Stage app-private files for direct deletion and MediaStore IDs for one
+    // combined Android deletion request (matching Privacy Folder behaviour).
+    for (final entry in snapshot) {
+      final parts = entry.split('|');
+      try {
+        if (parts.isNotEmpty && parts[0] == 'vault' && parts.length >= 6) {
+          final file = File(parts[1]);
+          if (await file.exists()) await file.delete();
+          if (!await file.exists()) directlyDeleted.add(entry);
+          else failedDirect.add(entry);
+        } else if (parts.length >= 5) {
+          mediaIds.add(parts[0]);
+        } else if (parts.isNotEmpty) {
+          final file = File(parts[0]);
+          if (await file.exists()) await file.delete();
+          if (!await file.exists()) directlyDeleted.add(entry);
+          else failedDirect.add(entry);
+        }
+      } catch (error) {
+        debugPrint('PLAYit Pro recycle-bin direct delete failed: $error');
+        failedDirect.add(entry);
+      }
+    }
+
+    final confirmedMediaIds = <String>{};
+    if (mediaIds.isNotEmpty) {
+      try {
+        final deleted = await PhotoManager.editor.deleteWithIds(mediaIds.toList());
+        confirmedMediaIds.addAll(deleted);
+      } catch (error) {
+        debugPrint('PLAYit Pro recycle-bin batch delete failed: $error');
+        // If the batch API reports an error, verify each asset before removing
+        // its recycle-bin record; never discard an item that still exists.
+        for (final id in mediaIds) {
+          try {
+            if (await AssetEntity.fromId(id) == null) confirmedMediaIds.add(id);
+          } catch (_) {
+            // Keep uncertain entries in the Recycle Bin for a safe retry.
+          }
+        }
+      }
+    }
+
+    final removedEntries = snapshot.where((entry) {
+      if (directlyDeleted.contains(entry)) return true;
+      final parts = entry.split('|');
+      return parts.length >= 5 && confirmedMediaIds.contains(parts[0]);
+    }).toSet();
+
+    final prefs = await SharedPreferences.getInstance();
+    _items.removeWhere(removedEntries.contains);
+    await prefs.setStringList('recycle_bin', _items);
+    widget.onRefreshMain();
+    if (mounted) {
+      setState(() {});
+      final failedCount = snapshot.length - removedEntries.length;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(failedCount == 0
+              ? 'Recycle Bin emptied'
+              : '${removedEntries.length} deleted, $failedCount could not be deleted. Try again.'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AppWallpaperBackground(wall: widget.wall, opacity: 0.0, blur: 0.0, child: Container(
       decoration: BoxDecoration(
-        color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
+        color: GlobalAudio.appWallpaperVideoPath.value != null ? Colors.transparent : const Color(0xE6000000),
+        image: widget.wall != null && GlobalAudio.appWallpaperVideoPath.value == null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
         child: Scaffold(
-          backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
+          backgroundColor: Colors.black.withValues(alpha: (widget.wall != null || GlobalAudio.appWallpaperVideoPath.value != null) ? widget.op : 0.0),
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             title: const Text('Recycle Bin'),
             actions: [
               if (_items.isNotEmpty)
                 TextButton(
-                  onPressed: () async {
-                    for (int i = _items.length - 1; i >= 0; i--) {
-                      await _deletePerm(i);
-                    }
-                  },
+                  onPressed: _emptyBin,
                   child: const Text('Empty', style: TextStyle(color: Colors.redAccent)),
                 ),
             ],
@@ -599,7 +630,7 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
                 ),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -1394,15 +1425,15 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AppWallpaperBackground(wall: widget.wall, opacity: 0.0, blur: 0.0, child: Container(
       decoration: BoxDecoration(
-        color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
+        color: GlobalAudio.appWallpaperVideoPath.value != null ? Colors.transparent : const Color(0xE6000000),
+        image: widget.wall != null && GlobalAudio.appWallpaperVideoPath.value == null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
         child: Scaffold(
-          backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
+          backgroundColor: Colors.black.withValues(alpha: (widget.wall != null || GlobalAudio.appWallpaperVideoPath.value != null) ? widget.op : 0.0),
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             title: const Text('Privacy Folder'),
@@ -1568,7 +1599,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -1614,7 +1645,43 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
     _w = widget.wall;
     _op = widget.opacity;
     _bl = widget.blur;
-    if (_w != null) _extractColors(_w!);
+    if (_w != null) { _extractColors(_w!); }
+    final videoPath = GlobalAudio.appWallpaperVideoPath.value;
+    if (videoPath != null && File(videoPath).existsSync()) _extractVideoColors(videoPath);
+  }
+
+  Future<void> _extractVideoColors(String path) async {
+    try {
+      final bytes = await video_thumb.VideoThumbnail.thumbnailData(
+        video: path,
+        timeMs: 1000,
+        imageFormat: video_thumb.ImageFormat.PNG,
+        maxWidth: 240,
+        quality: 90,
+      );
+      if (bytes == null || bytes.isEmpty) return;
+      final pg = await PaletteGenerator.fromImageProvider(
+        MemoryImage(bytes),
+        maximumColorCount: 8,
+      );
+      final extracted = pg.colors.toList();
+      if (extracted.isNotEmpty && mounted) {
+        setState(() {
+          const defaults = <Color>[
+            Color(0xFF00E676), Color(0xFF2979FF), Color(0xFFFF1744),
+            Color(0xFFFF9100), Color(0xFFD500F9), Color(0xFF00E5FF),
+            Color(0xFFFFEA00), Color(0xFFFFFFFF), Color(0xFF90A4AE),
+          ];
+          final combined = <Color>[];
+          for (final color in [...extracted, ...defaults]) {
+            if (!combined.any((existing) => existing.value == color.value)) combined.add(color);
+          }
+          _palette = combined;
+        });
+      }
+    } catch (error) {
+      debugPrint('PLAYit Pro video wallpaper colour extraction failed: $error');
+    }
   }
 
   Future<void> _extractColors(String path) async {
@@ -1702,20 +1769,24 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
       body: Column(
         children: [
           Expanded(
-            child: Container(
+            child: AppWallpaperBackground(
+              wall: _w,
+              opacity: _op,
+              blur: _bl,
+              child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 52, vertical: 8),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: Colors.white24, width: 2),
-                color: const Color(0xE6000000),
-                image: _w != null ? DecorationImage(image: ResizeImage(FileImage(File(_w!)), width: 480), fit: BoxFit.cover) : null,
+                color: GlobalAudio.appWallpaperVideoPath.value != null ? Colors.transparent : const Color(0xE6000000),
+                image: _w != null && GlobalAudio.appWallpaperVideoPath.value == null ? DecorationImage(image: ResizeImage(FileImage(File(_w!)), width: 480), fit: BoxFit.cover) : null,
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(22),
                 child: BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: _bl, sigmaY: _bl),
                   child: Container(
-                    color: Colors.black.withValues(alpha: _w != null ? _op : 0.0),
+                    color: Colors.black.withValues(alpha: (_w != null && GlobalAudio.appWallpaperVideoPath.value == null) ? _op : 0.0),
                     padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1763,6 +1834,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                     ),
                   ),
                 ),
+              ),
               ),
             ),
           ),

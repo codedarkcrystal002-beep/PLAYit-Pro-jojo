@@ -755,15 +755,19 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AppWallpaperBackground(
+      wall: widget.wall,
+      opacity: 0.0,
+      blur: 0.0,
+      child: Container(
       decoration: BoxDecoration(
-        color: const Color(0xE6000000),
-        image: widget.wall != null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
+        color: GlobalAudio.appWallpaperVideoPath.value != null ? Colors.transparent : const Color(0xE6000000),
+        image: widget.wall != null && GlobalAudio.appWallpaperVideoPath.value == null ? DecorationImage(image: ResizeImage(FileImage(File(widget.wall!)), width: 720), fit: BoxFit.cover, filterQuality: FilterQuality.low) : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
         child: Scaffold(
-          backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
+          backgroundColor: Colors.black.withValues(alpha: (widget.wall != null || GlobalAudio.appWallpaperVideoPath.value != null) ? widget.op : 0.0),
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             centerTitle: true,
@@ -975,6 +979,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

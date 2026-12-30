@@ -16,6 +16,44 @@ import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 
+// Keeps app video wallpaper visible beneath modal sheets, while preventing
+// duplicate wallpaper players when a full page is pushed above the current one.
+final PlayitWallpaperRouteObserver playitRouteObserver =
+    PlayitWallpaperRouteObserver();
+
+class PlayitWallpaperRouteObserver extends NavigatorObserver {
+  final Map<Route<dynamic>, Set<void Function(bool)>> _listeners = {};
+
+  void subscribe(Route<dynamic> route, void Function(bool) listener) {
+    (_listeners[route] ??= <void Function(bool)>{}).add(listener);
+  }
+
+  void unsubscribe(Route<dynamic> route, void Function(bool) listener) {
+    final listeners = _listeners[route];
+    listeners?.remove(listener);
+    if (listeners != null && listeners.isEmpty) _listeners.remove(route);
+  }
+
+  void _notify(Route<dynamic>? route, bool keepWallpaper) {
+    if (route == null) return;
+    for (final listener in List<void Function(bool)>.from(_listeners[route] ?? {})) {
+      listener(keepWallpaper);
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPush(route, previousRoute);
+    _notify(previousRoute, route is PopupRoute<dynamic>);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPop(route, previousRoute);
+    _notify(previousRoute, true);
+  }
+}
+
 class PlayitEqualizerController {
   static const MethodChannel _fxChannel = MethodChannel('com.playit.pro/audio_fx');
   // Keep the native Android effects attached to the active audio session.
@@ -814,7 +852,7 @@ class AppVideoWallpaperViewState extends State<AppVideoWallpaperView>
 }
 
 
-class AppWallpaperBackground extends StatelessWidget {
+class AppWallpaperBackground extends StatefulWidget {
   final String? wall;
   final double opacity;
   final double blur;
@@ -829,41 +867,68 @@ class AppWallpaperBackground extends StatelessWidget {
   });
 
   @override
+  State<AppWallpaperBackground> createState() => _AppWallpaperBackgroundState();
+}
+
+class _AppWallpaperBackgroundState extends State<AppWallpaperBackground> {
+  Route<dynamic>? _route;
+  late final void Function(bool) _routeListener = (keepWallpaper) {
+    if (mounted && _showWallpaper != keepWallpaper) {
+      setState(() => _showWallpaper = keepWallpaper);
+    }
+  };
+  bool _showWallpaper = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      if (_route != null) playitRouteObserver.unsubscribe(_route!, _routeListener);
+      _route = route;
+      if (route != null) {
+        playitRouteObserver.subscribe(route, _routeListener);
+        _showWallpaper = route.isCurrent;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_route != null) playitRouteObserver.unsubscribe(_route!, _routeListener);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String?>(
       valueListenable: GlobalAudio.appWallpaperVideoPath,
       builder: (_, videoPath, __) {
         final validVideo = videoPath != null && File(videoPath).existsSync();
-        final validImage = !validVideo && wall != null && File(wall!).existsSync();
-        // Only the top-most route may own a wallpaper video player. The
-        // previous route remains mounted under pushed screens; allowing both
-        // backgrounds to create media_kit Players caused duplicate wallpaper
-        // audio when opening Privacy Folder, Recycle Bin, or the music player.
-        final routeIsVisible = ModalRoute.of(context)?.isCurrent ?? true;
-        final showWallpaper = routeIsVisible;
+        final validImage = !validVideo && widget.wall != null && File(widget.wall!).existsSync();
         return Stack(
           fit: StackFit.expand,
           children: [
-            if (validVideo && showWallpaper)
+            if (validVideo && _showWallpaper)
               AppVideoWallpaperView(key: ValueKey(videoPath), path: videoPath!)
-            else if (validImage && showWallpaper)
+            else if (validImage && _showWallpaper)
               Image(
-                image: ResizeImage(FileImage(File(wall!)), width: 1080),
+                image: ResizeImage(FileImage(File(widget.wall!)), width: 1080),
                 fit: BoxFit.cover,
                 filterQuality: FilterQuality.low,
               )
             else
               const ColoredBox(color: Color(0xE6000000)),
-            if (showWallpaper)
+            if (_showWallpaper)
               BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
                 child: ColoredBox(
                   color: Colors.black.withValues(
-                    alpha: (validVideo || validImage) ? opacity : 0.0,
+                    alpha: (validVideo || validImage) ? widget.opacity : 0.0,
                   ),
                 ),
               ),
-            child,
+            widget.child,
           ],
         );
       },
@@ -1342,7 +1407,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   String _rawSubtitleText = '';
   bool _hinglishSubtitleEnabled = false;
   OnDeviceTranslator? _hinglishTranslator;
-  final OnDeviceTranslatorModelManager _translationModelManager = OnDeviceTranslatorModelManager();
+  bool _hinglishFirstTranslationPending = true;
   final Map<String, String> _hinglishTranslationCache = <String, String>{};
   int _subtitleTranslationToken = 0;
   bool _hinglishPreparing = false;
@@ -1354,9 +1419,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   final Set<Future<void>> _pendingTranslations = <Future<void>>{};
   // Blocks new translation calls as soon as this State starts disposing.
   bool _hinglishDisposing = false;
-  // Shared by all player screens so only one model download runs at a time.
-  static Future<void>? _modelDownload;
-  static String _modelStatus = '';
   double _zoomScale = 1.0;
   int _zoomPercent = 100;
   bool _showZoomIndicator = false;
@@ -1529,38 +1591,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
   bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);
 
-  Future<void> _downloadHinglishModels() async {
-    for (final language in <TranslateLanguage>[
-      TranslateLanguage.english,
-      TranslateLanguage.hindi,
-    ]) {
-      final code = language.bcpCode;
-      if (await _translationModelManager.isModelDownloaded(code)) continue;
-      final name = language == TranslateLanguage.hindi ? 'Hindi' : 'English';
-      _modelStatus = 'Downloading $name translation model…';
-      if (mounted) _showToast(_modelStatus, duration: null);
-      final success = await _translationModelManager
-          .downloadModel(code, isWifiRequired: false)
-          .timeout(
-            const Duration(minutes: 5),
-            onTimeout: () => throw TimeoutException(
-                '$name model is taking too long. Tap again to retry'),
-          );
-      if (!success || !await _translationModelManager.isModelDownloaded(code)) {
-        throw StateError('$name model download did not complete');
-      }
-    }
-  }
-
   Future<void> _prepareHinglishTranslation() async {
-    if (_hinglishTranslator != null) return;
-    // Every caller awaits the same download. It is cleared when it finishes,
-    // so a failed attempt can be retried.
-    await (_modelDownload ??= _downloadHinglishModels().whenComplete(() {
-      _modelDownload = null;
-      _modelStatus = '';
-    }));
-    if (!mounted) return;
+    if (_hinglishDisposing || !mounted) return;
+    // ML Kit's translateText() downloads the English/Hindi models automatically
+    // when they are missing, then keeps them on-device for later offline use.
+    // Avoid the explicit ModelManager channel: on this device it is throwing a
+    // native NullPointerException during downloadModel().
     _hinglishTranslator ??= OnDeviceTranslator(
       sourceLanguage: TranslateLanguage.english,
       targetLanguage: TranslateLanguage.hindi,
@@ -1666,7 +1702,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
           if (mounted && _subtitleText.isNotEmpty) setState(() => _subtitleText = '');
           await _prepareHinglishTranslation();
           if (!mounted) return;
+          if (_hinglishFirstTranslationPending) {
+            _showToast('Downloading translation models if needed…', duration: null);
+          }
           final hindi = await _translateCue(_hinglishTranslator!, cleaned);
+          _hinglishFirstTranslationPending = false;
           converted = _toHinglish(hindi);
           _cacheHinglish(cleaned, converted);
         }
@@ -2126,7 +2166,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       trailing: Icon(Icons.translate_rounded, color: widget.accent),
                       onTap: () async {
                         if (_hinglishPreparing) {
-                          _showToast(_modelStatus.isEmpty ? 'Preparing Hinglish…' : _modelStatus,
+                          _showToast('Preparing on-device Hinglish…',
                               duration: const Duration(seconds: 3));
                           return;
                         }

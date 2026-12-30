@@ -713,6 +713,8 @@ class GlobalAudio {
   static int playMode = 0; // 0: loop all, 1: loop one, 2: shuffle
   static String? wallPath;
   static final ValueNotifier<String?> appWallpaperVideoPath = ValueNotifier<String?>(null);
+  // Live wallpaper audio is muted by default; the user can explicitly enable it.
+  static final ValueNotifier<bool> appWallpaperMuted = ValueNotifier<bool>(true);
   // Dedicated artwork for Android media controls; falls back to the app wallpaper.
   static String? mediaControlWallPath;
   static double opacity = 0.55;
@@ -916,15 +918,14 @@ class GlobalAudio {
     sleepRemainingSec.value = 0;
 
     try {
-      // Pause and rewind without calling just_audio.stop(). On Android the
-      // stop() call tears down the active audio session/foreground service at
-      // the same moment the mini-player is being removed; on affected devices
-      // that transition can leave the app window black until Back is pressed.
-      // Keeping the player prepared but paused avoids that service teardown.
+      // Close the mini-player without tearing down the Android media session.
+      // In particular, do not seek or call stop() during the same frame that
+      // removes the mini-player: both operations can trigger an audio-session
+      // transition on some Android builds. Playback is paused; the next song
+      // selection replaces the prepared source normally.
       if (player.playing) {
         await player.pause();
       }
-      await player.seek(Duration.zero);
     } catch (error) {
       debugPrint('PLAYit Pro: audio stop failed: $error');
     } finally {

@@ -1417,6 +1417,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   final Set<String> _hinglishPrefetching = <String>{};
   // Translations still running, so dispose() can close the translator after them.
   final Set<Future<void>> _pendingTranslations = <Future<void>>{};
+  // ML Kit's native translator can fail when multiple subtitle cues reach it
+  // at once. Keep all requests on one translator strictly sequential.
+  Future<void> _translationQueue = Future<void>.value();
   // Blocks new translation calls as soon as this State starts disposing.
   bool _hinglishDisposing = false;
   double _zoomScale = 1.0;
@@ -1621,9 +1624,20 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     if (_hinglishDisposing || !mounted) {
       throw StateError('Hinglish translator is no longer available');
     }
-    final request = translator.translateText(text);
+    // Queue native calls: subtitle stream updates and background prefetch can
+    // overlap, but one ML Kit Translator instance should process one cue at a
+    // time. The queue itself always settles so one failed cue cannot block all
+    // later translations.
+    final request = _translationQueue.then<String>((_) async {
+      if (_hinglishDisposing || !mounted) {
+        throw StateError('Hinglish translator is no longer available');
+      }
+      return await translator.translateText(text);
+    });
+    _translationQueue = request.then<void>((_) {}, onError: (Object _) {});
+
     // This companion future always settles successfully and lets dispose()
-    // wait for the native ML Kit request even when translation itself fails.
+    // wait for the queued native request even when translation itself fails.
     final settled = request.then<void>((_) {}, onError: (Object _) {});
     _pendingTranslations.add(settled);
     try {
@@ -3212,7 +3226,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
 class LiveSongVideoCover extends StatefulWidget {
   final String path;
-  const LiveSongVideoCover({super.key, required this.path});
+  final double size;
+  const LiveSongVideoCover({super.key, required this.path, this.size = 132});
 
   @override
   State<LiveSongVideoCover> createState() => _LiveSongVideoCoverState();
@@ -3250,8 +3265,8 @@ class _LiveSongVideoCoverState extends State<LiveSongVideoCover> {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: 132,
-        height: 132,
+        width: widget.size,
+        height: widget.size,
         child: Video(controller: _controller, fit: BoxFit.cover, controls: NoVideoControls),
       );
 }

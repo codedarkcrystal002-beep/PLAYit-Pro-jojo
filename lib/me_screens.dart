@@ -309,7 +309,7 @@ class _MeTabScreenState extends State<MeTabScreen> {
           context,
           Icons.movie_creation_outlined,
           'App Video Wallpaper',
-          GlobalAudio.appWallpaperVideoPath.value == null ? 'Muted loop • up to 2 minutes' : 'Video wallpaper selected',
+          GlobalAudio.appWallpaperVideoPath.value == null ? 'Loop • up to 2 minutes' : 'Video wallpaper selected',
           _pickAppVideoWallpaper,
         ),
         if (GlobalAudio.appWallpaperVideoPath.value != null)
@@ -319,6 +319,28 @@ class _MeTabScreenState extends State<MeTabScreen> {
               onPressed: _removeAppVideoWallpaper,
               icon: const Icon(Icons.delete_outline, size: 17),
               label: const Text('Remove video wallpaper'),
+            ),
+          ),
+        if (GlobalAudio.appWallpaperVideoPath.value != null)
+          ValueListenableBuilder<bool>(
+            valueListenable: GlobalAudio.appWallpaperMuted,
+            builder: (context, muted, _) => Container(
+              margin: const EdgeInsets.only(top: 4, bottom: 8),
+              decoration: BoxDecoration(
+                color: Colors.black,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: SwitchListTile(
+                value: muted,
+                activeColor: widget.accent,
+                title: const Text('Mute Live Wallpaper Audio', style: TextStyle(fontSize: 15)),
+                subtitle: Text(muted ? 'Audio is muted' : 'Video audio is enabled', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                onChanged: (value) async {
+                  GlobalAudio.appWallpaperMuted.value = value;
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('app_wall_video_muted', value);
+                },
+              ),
             ),
           ),
         const SizedBox(height: 12),

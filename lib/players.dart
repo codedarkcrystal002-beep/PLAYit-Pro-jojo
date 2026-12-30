@@ -712,6 +712,7 @@ class GlobalAudio {
   static int index = 0;
   static int playMode = 0; // 0: loop all, 1: loop one, 2: shuffle
   static String? wallPath;
+  static final ValueNotifier<String?> appWallpaperVideoPath = ValueNotifier<String?>(null);
   // Dedicated artwork for Android media controls; falls back to the app wallpaper.
   static String? mediaControlWallPath;
   static double opacity = 0.55;
@@ -915,13 +916,15 @@ class GlobalAudio {
     sleepRemainingSec.value = 0;
 
     try {
-      // Stop active output cleanly before removing the mini-player state.
-      // Pausing first avoids tearing down the active audio session while it
-      // is still emitting playback updates.
+      // Pause and rewind without calling just_audio.stop(). On Android the
+      // stop() call tears down the active audio session/foreground service at
+      // the same moment the mini-player is being removed; on affected devices
+      // that transition can leave the app window black until Back is pressed.
+      // Keeping the player prepared but paused avoids that service teardown.
       if (player.playing) {
         await player.pause();
       }
-      await player.stop();
+      await player.seek(Duration.zero);
     } catch (error) {
       debugPrint('PLAYit Pro: audio stop failed: $error');
     } finally {
@@ -1340,11 +1343,32 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
   Future<void> _prepareHinglishTranslation() async {
     if (_hinglishTranslator != null) return;
-    if (_hinglishPreparing) return;
+    // A second subtitle cue may arrive while the first one is downloading.
+    // Wait for that same preparation instead of returning with a null translator.
+    while (_hinglishPreparing) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (_hinglishTranslator != null) return;
+    }
+    if (_hinglishTranslator != null) return;
     _hinglishPreparing = true;
     try {
-      // Let translateText() download the English and Hindi models on demand.
-      // Explicit pre-download here can fail before any subtitle is translated.
+      // Download both required ML Kit language models explicitly. The previous
+      // implementation only constructed the translator, so the first real
+      // translation could fail while Google Play services tried to fetch them.
+      for (final language in <TranslateLanguage>[
+        TranslateLanguage.english,
+        TranslateLanguage.hindi,
+      ]) {
+        final code = language.bcpCode;
+        final downloaded = await _translationModelManager.isModelDownloaded(code);
+        if (!downloaded) {
+          await _translationModelManager.downloadModel(code, isWifiRequired: false);
+        }
+        final ready = await _translationModelManager.isModelDownloaded(code);
+        if (!ready) {
+          throw StateError('The $code translation model is not available yet.');
+        }
+      }
       _hinglishTranslator = OnDeviceTranslator(
         sourceLanguage: TranslateLanguage.english,
         targetLanguage: TranslateLanguage.hindi,
@@ -1387,7 +1411,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       debugPrint('PLAYit Pro Hinglish translation failed: $error');
       if (mounted && token == _subtitleTranslationToken) {
         setState(() => _subtitleText = cleaned);
-        _showToast('Translation failed: check internet and Google Play services');
+        _showToast('Hinglish translation failed. Check internet, then retry model download.');
       }
     }
   }
@@ -1829,7 +1853,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                           Navigator.pop(ctx);
                           _showToast('Hinglish conversion enabled');
                         } catch (error) {
-                          _showToast('Could not prepare Hindi translation model');
+                          _showToast('Model download failed. Check internet and Google Play services.');
                           debugPrint('PLAYit Pro translation model setup failed: $error');
                         }
                       },
@@ -2520,8 +2544,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0xE6333333),
-                    border: Border.all(color: const Color(0xFF61DDA5), width: 2),
+                    color: Colors.black,
+                    border: Border.all(color: widget.accent, width: 2),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Column(
@@ -2531,6 +2555,21 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                       const Text('Resizing', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
                       Text('$_zoomPercent%', style: const TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: widget.accent,
+                          minimumSize: const Size(0, 30),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () {
+                          _zoomController.value = Matrix4.identity();
+                          _zoomScale = 1.0;
+                          setState(() { _zoomPercent = 100; _showZoomIndicator = false; });
+                          _zoomIndicatorTimer?.cancel();
+                        },
+                        child: const Text('Restore'),
+                      ),
                     ],
                   ),
                 ),

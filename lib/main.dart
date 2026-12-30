@@ -187,6 +187,7 @@ class _PlayitAppState extends State<PlayitApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      navigatorObservers: [playitRouteObserver],
       theme: _buildAppTheme(),
       home: HomeShell(
         accent: _accent,
@@ -198,6 +199,96 @@ class _PlayitAppState extends State<PlayitApp> {
       ),
     );
   }
+}
+
+class _AppVideoWallpaper extends StatefulWidget {
+  final String path;
+  const _AppVideoWallpaper({super.key, required this.path});
+  @override
+  State<_AppVideoWallpaper> createState() => _AppVideoWallpaperState();
+}
+
+class _AppVideoWallpaperState extends State<_AppVideoWallpaper>
+    with WidgetsBindingObserver {
+  late final Player _player;
+  late final VideoController _controller;
+  bool _opening = false;
+  bool _disposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    GlobalAudio.appWallpaperMuted.addListener(_applyWallpaperVolume);
+    _player = Player();
+    _controller = VideoController(_player);
+    _startLoop();
+  }
+
+  Future<void> _applyWallpaperVolume() async {
+    if (_disposed) return;
+    try {
+      await _player.setVolume(GlobalAudio.appWallpaperMuted.value ? 0 : 100);
+    } catch (error) {
+      debugPrint('PLAYit Pro wallpaper volume update failed: $error');
+    }
+  }
+
+  Future<void> _startLoop() async {
+    if (_opening || _disposed) return;
+    _opening = true;
+    try {
+      await _player.setVolume(GlobalAudio.appWallpaperMuted.value ? 0 : 100);
+      await _player.setPlaylistMode(PlaylistMode.loop);
+      await _player.open(Media(widget.path), play: true);
+    } catch (error) {
+      debugPrint('PLAYit Pro app video wallpaper failed: $error');
+    } finally {
+      _opening = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // Stop rendering/audio while the app is not visible. The same player is
+      // retained so it can resume without requiring an app restart.
+      unawaited(_player.pause());
+    } else if (state == AppLifecycleState.resumed) {
+      // media_kit may pause its texture when Android backgrounds the Activity.
+      // Explicitly re-apply volume and resume the existing looping player.
+      Future<void>.delayed(const Duration(milliseconds: 350), () async {
+        if (!mounted || _disposed ||
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+        await _applyWallpaperVolume();
+        try {
+          if (!_player.state.playing) await _player.play();
+        } catch (error) {
+          debugPrint('PLAYit Pro app video wallpaper resume failed: $error');
+          // Re-open only if the native player lost its media after backgrounding.
+          if (!_disposed && !_opening) await _startLoop();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    GlobalAudio.appWallpaperMuted.removeListener(_applyWallpaperVolume);
+    _player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Video(
+        controller: _controller,
+        fit: BoxFit.cover,
+        controls: NoVideoControls,
+      );
 }
 
 class HomeShell extends StatefulWidget {
@@ -318,13 +409,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       final path = p.getString('art_$k');
       if (path != null && File(path).existsSync()) _songArts[k] = path;
     }
-    GlobalAudio.songVideoCovers.clear();
-    final videoCoverKeys = p.getStringList('song_video_cover_keys') ?? <String>[];
-    for (final k in videoCoverKeys) {
-      final path = p.getString('song_video_cover_$k');
-      if (path != null && File(path).existsSync()) GlobalAudio.songVideoCovers[k] = path;
-    }
-    GlobalAudio.songVideoCoverRevision.value++;
 
     if (Platform.isAndroid && !_initialPermissionRequestCompleted) {
       // Request media permissions only during the first foreground scan. Repeating
@@ -453,52 +537,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     await p.setString('art_$id', dest);
     setState(() => _songArts[id] = dest);
     // Android media artwork intentionally follows the app wallpaper, not per-song covers.
-  }
-
-  Future<void> _setSongVideoCover(String id) async {
-    final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
-    if (picked == null) return;
-    final probe = Player();
-    Duration duration = Duration.zero;
-    try {
-      await probe.open(Media(picked.path), play: false);
-      duration = await probe.stream.duration.firstWhere((value) => value > Duration.zero).timeout(const Duration(seconds: 12));
-    } catch (error) {
-      debugPrint('PLAYit Pro song video cover validation failed: $error');
-    } finally {
-      await probe.dispose();
-    }
-    if (duration <= Duration.zero || duration > const Duration(minutes: 2)) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Live video cover must be 2 minutes or shorter.')),
-      );
-      return;
-    }
-    final dir = await getApplicationDocumentsDirectory();
-    final ext = picked.path.contains('.') ? picked.path.split('.').last : 'mp4';
-    final dest = '${dir.path}/song_video_cover_${id}_$ext';
-    await File(picked.path).copy(dest);
-    final prefs = await SharedPreferences.getInstance();
-    final keys = (prefs.getStringList('song_video_cover_keys') ?? <String>[]).toSet()..add(id);
-    await prefs.setStringList('song_video_cover_keys', keys.toList());
-    await prefs.setString('song_video_cover_$id', dest);
-    GlobalAudio.songVideoCovers[id] = dest;
-    GlobalAudio.songVideoCoverRevision.value++;
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _removeSongVideoCover(String id) async {
-    final prefs = await SharedPreferences.getInstance();
-    final path = GlobalAudio.songVideoCovers.remove(id);
-    final keys = (prefs.getStringList('song_video_cover_keys') ?? <String>[]).toSet()..remove(id);
-    await prefs.setStringList('song_video_cover_keys', keys.toList());
-    await prefs.remove('song_video_cover_$id');
-    if (path != null) {
-      try { final file = File(path); if (await file.exists()) await file.delete(); } catch (_) {}
-    }
-    GlobalAudio.songVideoCoverRevision.value++;
-    if (mounted) setState(() {});
   }
 
   Future<void> _toggleFav(String id) async {
@@ -679,16 +717,34 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ValueListenableBuilder<bool>(
-          valueListenable: GlobalAudio.wallpaperScreenActive,
-          builder: (_, secondaryScreenActive, __) => secondaryScreenActive
-              ? const SizedBox.expand()
-              : AppWallpaperBackground(
-                  wall: widget.wallpaper,
-                  opacity: widget.opacity,
-                  blur: widget.blur,
-                  child: const SizedBox.expand(),
+        ValueListenableBuilder<String?>(
+          valueListenable: GlobalAudio.appWallpaperVideoPath,
+          builder: (_, videoPath, __) {
+            if (videoPath != null && File(videoPath).existsSync()) {
+              return _AppVideoWallpaper(key: ValueKey(videoPath), path: videoPath);
+            }
+            if (widget.wallpaper != null) {
+              return Image(image: ResizeImage(FileImage(File(widget.wallpaper!)), width: 1080), fit: BoxFit.cover, filterQuality: FilterQuality.low);
+            }
+            return Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xE6000000), Color(0xE6000000)],
                 ),
+              ),
+            );
+          },
+        ),
+        BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
+          child: ValueListenableBuilder<String?>(
+            valueListenable: GlobalAudio.appWallpaperVideoPath,
+            builder: (_, videoPath, __) => Container(
+              color: Colors.black.withValues(alpha: (widget.wallpaper != null || videoPath != null) ? widget.opacity : 0.0),
+            ),
+          ),
         ),
         Scaffold(
           backgroundColor: Colors.transparent,
@@ -910,8 +966,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     bl: widget.blur,
                     songArts: _songArts,
                     onToggleFav: _toggleFav,
-                    onSetSongVideoCover: _setSongVideoCover,
-                    onRemoveSongVideoCover: _removeSongVideoCover,
                   ),
                 ),
               ),
@@ -1098,24 +1152,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               },
                             ),
                           
-                          if (!isVid)
-                            ListTile(
-                              leading: Icon(Icons.motion_photos_on_outlined, color: widget.accent),
-                              title: const Text('Set Live Video Cover Image'),
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                _setSongVideoCover(item.id);
-                              },
-                            ),
-                          if (!isVid && GlobalAudio.songVideoCovers.containsKey(item.id))
-                            ListTile(
-                              leading: const Icon(Icons.hide_image_outlined, color: Colors.redAccent),
-                              title: const Text('Remove Live Video Cover'),
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                _removeSongVideoCover(item.id);
-                              },
-                            ),
                           ListTile(
                                                         leading: Icon(_favIds.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
                             title: Text(_favIds.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites'),
@@ -1282,9 +1318,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _closeMiniAudioBar() async {
-    // stopAndClose pauses music first and clears currentTitle afterward. The
-    // wallpaper listens to currentTitle, so its audio cannot resume early and
-    // overlap the still-playing song during the close transition.
+    // Hide the bar synchronously so Android's audio-session callbacks cannot
+    // race the widget removal. The shared player is paused by stopAndClose.
+    GlobalAudio.currentTitle.value = null;
     await GlobalAudio.stopAndClose();
     if (mounted) setState(() {});
   }
@@ -1549,8 +1585,6 @@ class FolderItemsScreen extends StatefulWidget {
   final double bl;
   final Map<String, String> songArts;
   final Function(String) onToggleFav;
-  final Function(String) onSetSongVideoCover;
-  final Function(String) onRemoveSongVideoCover;
 
   const FolderItemsScreen({
     super.key,
@@ -1564,8 +1598,6 @@ class FolderItemsScreen extends StatefulWidget {
     required this.bl,
     required this.songArts,
     required this.onToggleFav,
-    required this.onSetSongVideoCover,
-    required this.onRemoveSongVideoCover,
   });
 
   @override
@@ -1840,39 +1872,6 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                           fontWeight: isPlayingThisSong ? FontWeight.bold : FontWeight.normal,
                         ),
                       ),
-                      trailing: (!widget.isVid && !_selectionMode)
-                          ? IconButton(
-                              icon: const Icon(Icons.more_vert, color: Colors.white54),
-                              onPressed: () {
-                                showModalBottomSheet(
-                                  context: context,
-                                  backgroundColor: const Color(0xE6000000),
-                                  builder: (ctx) => Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      ListTile(
-                                        leading: Icon(Icons.motion_photos_on_outlined, color: widget.accent),
-                                        title: const Text('Set Live Video Cover Image'),
-                                        onTap: () {
-                                          Navigator.pop(ctx);
-                                          widget.onSetSongVideoCover(item.id);
-                                        },
-                                      ),
-                                      if (GlobalAudio.songVideoCovers.containsKey(item.id))
-                                        ListTile(
-                                          leading: const Icon(Icons.hide_image_outlined, color: Colors.redAccent),
-                                          title: const Text('Remove Live Video Cover'),
-                                          onTap: () {
-                                            Navigator.pop(ctx);
-                                            widget.onRemoveSongVideoCover(item.id);
-                                          },
-                                        ),
-                                    ],
-                                  ),
-                                );
-                              },
-                            )
-                          : null,
                       onLongPress: () => _toggleFolderSelection(item),
                       onTap: () {
                         if (_selectionMode) {
@@ -2282,6 +2281,5 @@ class MediaSearchDelegate extends SearchDelegate {
   }
 }
         
-
 
 

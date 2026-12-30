@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:just_audio/just_audio.dart' as ja;
@@ -214,21 +215,33 @@ class _AppVideoWallpaperState extends State<_AppVideoWallpaper>
   late final VideoController _controller;
   bool _opening = false;
   bool _disposed = false;
+  StreamSubscription<ja.PlayerState>? _musicStateSubscription;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     GlobalAudio.appWallpaperMuted.addListener(_applyWallpaperVolume);
+    GlobalAudio.currentTitle.addListener(_applyWallpaperVolume);
+    GlobalAudio.videoPlaybackActive.addListener(_applyWallpaperVolume);
     _player = Player();
     _controller = VideoController(_player);
+    _musicStateSubscription = GlobalAudio.player.playerStateStream.listen((_) {
+      unawaited(_applyWallpaperVolume());
+    });
     _startLoop();
   }
 
   Future<void> _applyWallpaperVolume() async {
     if (_disposed) return;
     try {
-      await _player.setVolume(GlobalAudio.appWallpaperMuted.value ? 0 : 100);
+      await _player.setVolume(
+        (GlobalAudio.appWallpaperMuted.value ||
+                GlobalAudio.currentTitle.value != null ||
+                GlobalAudio.videoPlaybackActive.value)
+            ? 0
+            : 100,
+      );
     } catch (error) {
       debugPrint('PLAYit Pro wallpaper volume update failed: $error');
     }
@@ -238,7 +251,7 @@ class _AppVideoWallpaperState extends State<_AppVideoWallpaper>
     if (_opening || _disposed) return;
     _opening = true;
     try {
-      await _player.setVolume(GlobalAudio.appWallpaperMuted.value ? 0 : 100);
+      await _applyWallpaperVolume();
       await _player.setPlaylistMode(PlaylistMode.loop);
       await _player.open(Media(widget.path), play: true);
     } catch (error) {
@@ -279,6 +292,9 @@ class _AppVideoWallpaperState extends State<_AppVideoWallpaper>
     _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
     GlobalAudio.appWallpaperMuted.removeListener(_applyWallpaperVolume);
+    GlobalAudio.currentTitle.removeListener(_applyWallpaperVolume);
+    GlobalAudio.videoPlaybackActive.removeListener(_applyWallpaperVolume);
+    _musicStateSubscription?.cancel();
     _player.dispose();
     super.dispose();
   }
@@ -409,6 +425,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       final path = p.getString('art_$k');
       if (path != null && File(path).existsSync()) _songArts[k] = path;
     }
+    final videoCoverKeys = p.getStringList('song_video_cover_keys') ?? [];
+    GlobalAudio.songVideoCovers.clear();
+    for (final k in videoCoverKeys) {
+      final path = p.getString('song_video_cover_$k');
+      if (path != null && File(path).existsSync()) {
+        GlobalAudio.songVideoCovers[k] = path;
+      }
+    }
+    GlobalAudio.songVideoCoverRevision.value++;
 
     if (Platform.isAndroid && !_initialPermissionRequestCompleted) {
       // Request media permissions only during the first foreground scan. Repeating
@@ -535,8 +560,52 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final keys = (p.getStringList('art_keys') ?? []).toSet()..add(id);
     await p.setStringList('art_keys', keys.toList());
     await p.setString('art_$id', dest);
+    if (GlobalAudio.songVideoCovers.containsKey(id)) {
+      await _removeSongVideoCover(id);
+    }
     setState(() => _songArts[id] = dest);
     // Android media artwork intentionally follows the app wallpaper, not per-song covers.
+  }
+
+  Future<void> _setSongVideoCover(String id) async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.video,
+      allowMultiple: false,
+      withData: false,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final sourcePath = picked.files.first.path;
+    if (sourcePath == null) return;
+    final source = File(sourcePath);
+    if (!await source.exists()) return;
+
+    final dir = await getApplicationDocumentsDirectory();
+    final ext = sourcePath.contains('.') ? sourcePath.substring(sourcePath.lastIndexOf('.')) : '.mp4';
+    final destination = '${dir.path}/song_video_cover_$id$ext';
+    await source.copy(destination);
+
+    final prefs = await SharedPreferences.getInstance();
+    final keys = (prefs.getStringList('song_video_cover_keys') ?? <String>[]).toSet()..add(id);
+    await prefs.setStringList('song_video_cover_keys', keys.toList());
+    await prefs.setString('song_video_cover_$id', destination);
+    GlobalAudio.songVideoCovers[id] = destination;
+    GlobalAudio.songVideoCoverRevision.value++;
+  }
+
+  Future<void> _removeSongVideoCover(String id) async {
+    final oldPath = GlobalAudio.songVideoCovers[id];
+    final prefs = await SharedPreferences.getInstance();
+    final keys = (prefs.getStringList('song_video_cover_keys') ?? <String>[]).toSet()..remove(id);
+    await prefs.setStringList('song_video_cover_keys', keys.toList());
+    await prefs.remove('song_video_cover_$id');
+    GlobalAudio.songVideoCovers.remove(id);
+    GlobalAudio.songVideoCoverRevision.value++;
+    if (oldPath != null) {
+      try {
+        final oldFile = File(oldPath);
+        if (await oldFile.exists()) await oldFile.delete();
+      } catch (_) {}
+    }
   }
 
   Future<void> _toggleFav(String id) async {
@@ -1129,6 +1198,24 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       builder: (ctx) => Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (!isVid)
+                            ListTile(
+                              leading: Icon(Icons.video_library_outlined, color: widget.accent),
+                              title: const Text('Set Cover Video'),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                _setSongVideoCover(item.id);
+                              },
+                            ),
+                          if (!isVid && GlobalAudio.songVideoCovers.containsKey(item.id))
+                            ListTile(
+                              leading: const Icon(Icons.hide_video_outlined, color: Colors.redAccent),
+                              title: const Text('Remove Cover Video'),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                _removeSongVideoCover(item.id);
+                              },
+                            ),
                           if (!isVid)
                             ListTile(
                               leading: Icon(Icons.image, color: widget.accent),

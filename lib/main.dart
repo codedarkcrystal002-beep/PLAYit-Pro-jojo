@@ -1282,9 +1282,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _closeMiniAudioBar() async {
-    // Hide the bar synchronously so Android's audio-session callbacks cannot
-    // race the widget removal. The shared player is paused by stopAndClose.
-    GlobalAudio.currentTitle.value = null;
+    // stopAndClose pauses music first and clears currentTitle afterward. The
+    // wallpaper listens to currentTitle, so its audio cannot resume early and
+    // overlap the still-playing song during the close transition.
     await GlobalAudio.stopAndClose();
     if (mounted) setState(() {});
   }
@@ -2282,5 +2282,6 @@ class MediaSearchDelegate extends SearchDelegate {
   }
 }
         
+
 
 

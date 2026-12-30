@@ -786,34 +786,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ValueListenableBuilder<String?>(
-          valueListenable: GlobalAudio.appWallpaperVideoPath,
-          builder: (_, videoPath, __) {
-            if (videoPath != null && File(videoPath).existsSync()) {
-              return _AppVideoWallpaper(key: ValueKey(videoPath), path: videoPath);
-            }
-            if (widget.wallpaper != null) {
-              return Image(image: ResizeImage(FileImage(File(widget.wallpaper!)), width: 1080), fit: BoxFit.cover, filterQuality: FilterQuality.low);
-            }
-            return Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xE6000000), Color(0xE6000000)],
-                ),
-              ),
-            );
-          },
-        ),
-        BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
-          child: ValueListenableBuilder<String?>(
-            valueListenable: GlobalAudio.appWallpaperVideoPath,
-            builder: (_, videoPath, __) => Container(
-              color: Colors.black.withValues(alpha: (widget.wallpaper != null || videoPath != null) ? widget.opacity : 0.0),
-            ),
-          ),
+        // Use the same route-aware wallpaper owner as Privacy Folder and
+        // Recycle Bin. The previous HomeShell-only player stayed alive beneath
+        // pushed pages, creating a second looping wallpaper audio instance.
+        AppWallpaperBackground(
+          wall: widget.wallpaper,
+          opacity: widget.opacity,
+          blur: widget.blur,
+          child: const SizedBox.expand(),
         ),
         Scaffold(
           backgroundColor: Colors.transparent,

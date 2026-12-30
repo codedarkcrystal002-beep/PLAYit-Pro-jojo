@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
@@ -13,6 +14,8 @@ import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:just_audio/just_audio.dart' as ja;
+import 'package:file_picker/file_picker.dart';
+import 'package:media_kit/media_kit.dart';
 import 'players.dart';
 
 
@@ -55,6 +58,105 @@ class _MeTabScreenState extends State<MeTabScreen> {
     final p = await SharedPreferences.getInstance();
     if (mounted) {
       setState(() => _captureDir = p.getString('capture_dir') ?? '/storage/emulated/0/Pictures/PLAYit');
+    }
+  }
+
+  Future<Duration> _readVideoDuration(String path) async {
+    final probe = Player();
+    final completer = Completer<Duration>();
+    final sub = probe.stream.duration.listen((duration) {
+      if (duration > Duration.zero && !completer.isCompleted) {
+        completer.complete(duration);
+      }
+    });
+    try {
+      await probe.open(Media(path), play: false);
+      return await completer.future.timeout(const Duration(seconds: 15));
+    } finally {
+      await sub.cancel();
+      await probe.dispose();
+    }
+  }
+
+  Future<String?> _pickWallpaperVideo() async {
+    final picked = await FilePicker.platform.pickFiles(type: FileType.video);
+    final path = picked?.files.single.path;
+    if (path == null) return null;
+    try {
+      final duration = await _readVideoDuration(path);
+      if (duration > const Duration(minutes: 2)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Video wallpaper must be 2 minutes or shorter.')),
+          );
+        }
+        return null;
+      }
+      final dir = await getApplicationDocumentsDirectory();
+      final saved = await File(path).copy(
+        '${dir.path}/wallpaper_video_${DateTime.now().millisecondsSinceEpoch}${_videoExtension(path)}',
+      );
+      return saved.path;
+    } catch (error) {
+      debugPrint('PLAYit Pro wallpaper video validation failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not read this video. Please choose another file.')),
+        );
+      }
+      return null;
+    }
+  }
+
+  String _videoExtension(String path) {
+    final dot = path.lastIndexOf('.');
+    return dot >= 0 ? path.substring(dot) : '.mp4';
+  }
+
+  Future<void> _pickAppVideoWallpaper() async {
+    final savedPath = await _pickWallpaperVideo();
+    if (savedPath == null) return;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('app_wall_video', savedPath);
+    GlobalAudio.appWallpaperVideoPath.value = savedPath;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _removeAppVideoWallpaper() async {
+    final p = await SharedPreferences.getInstance();
+    await p.remove('app_wall_video');
+    GlobalAudio.appWallpaperVideoPath.value = null;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _pickMediaControlVideoWallpaper() async {
+    final savedPath = await _pickWallpaperVideo();
+    if (savedPath == null) return;
+    try {
+      final bytes = await video_thumb.VideoThumbnail.thumbnailData(
+        video: savedPath,
+        imageFormat: video_thumb.ImageFormat.JPEG,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        timeMs: 0,
+        quality: 90,
+      );
+      if (bytes == null || bytes.isEmpty) throw StateError('Could not extract video frame');
+      final dir = await getApplicationDocumentsDirectory();
+      final frame = File('${dir.path}/media_control_video_frame_${DateTime.now().millisecondsSinceEpoch}.jpg');
+      await frame.writeAsBytes(bytes, flush: true);
+      final p = await SharedPreferences.getInstance();
+      await p.setString('media_control_wall', frame.path);
+      GlobalAudio.mediaControlWallPath = frame.path;
+      if (GlobalAudio.queue.isNotEmpty) await GlobalAudio.refreshNotificationArtwork();
+      if (mounted) setState(() {});
+    } catch (error) {
+      debugPrint('PLAYit Pro media-control wallpaper frame failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not extract a frame from this video.')),
+        );
+      }
     }
   }
 
@@ -203,6 +305,23 @@ class _MeTabScreenState extends State<MeTabScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        _card(
+          context,
+          Icons.movie_creation_outlined,
+          'App Video Wallpaper',
+          GlobalAudio.appWallpaperVideoPath.value == null ? 'Muted loop • up to 2 minutes' : 'Video wallpaper selected',
+          _pickAppVideoWallpaper,
+        ),
+        if (GlobalAudio.appWallpaperVideoPath.value != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _removeAppVideoWallpaper,
+              icon: const Icon(Icons.delete_outline, size: 17),
+              label: const Text('Remove video wallpaper'),
+            ),
+          ),
+        const SizedBox(height: 12),
         _card(context, Icons.font_download_outlined, 'Fonts', 'Family, width, weight & roundness',
           () => Navigator.push(context, MaterialPageRoute(builder: (_) => FontCustomizationScreen(onSave: widget.onSaveFont)))),
         const SizedBox(height: 12),
@@ -212,6 +331,14 @@ class _MeTabScreenState extends State<MeTabScreen> {
           'Media Control Wallpaper',
           GlobalAudio.mediaControlWallPath == null ? 'Using app wallpaper' : 'Custom Gallery image selected',
           _pickMediaControlWallpaper,
+        ),
+        const SizedBox(height: 8),
+        _card(
+          context,
+          Icons.video_library_outlined,
+          'Media Control Video Wallpaper',
+          'Uses a static frame • muted • up to 2 minutes',
+          _pickMediaControlVideoWallpaper,
         ),
         if (GlobalAudio.mediaControlWallPath != null)
           Align(

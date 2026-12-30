@@ -702,6 +702,166 @@ class PlayitVideoEqualizerController {
   }
 }
 
+class AppVideoWallpaperView extends StatefulWidget {
+  final String path;
+  const AppVideoWallpaperView({super.key, required this.path});
+  @override
+  State<AppVideoWallpaperView> createState() => AppVideoWallpaperViewState();
+}
+
+class AppVideoWallpaperViewState extends State<AppVideoWallpaperView>
+    with WidgetsBindingObserver {
+  late final Player _player;
+  late final VideoController _controller;
+  bool _opening = false;
+  bool _disposed = false;
+  StreamSubscription<ja.PlayerState>? _musicStateSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    GlobalAudio.appWallpaperMuted.addListener(_applyWallpaperVolume);
+    GlobalAudio.videoPlaybackActive.addListener(_applyWallpaperVolume);
+    _player = Player();
+    _controller = VideoController(_player);
+    _musicStateSubscription = GlobalAudio.player.playerStateStream.listen((_) {
+      unawaited(_applyWallpaperVolume());
+    });
+    _startLoop();
+  }
+
+  Future<void> _applyWallpaperVolume() async {
+    if (_disposed) return;
+    try {
+      await _player.setVolume(
+        (GlobalAudio.appWallpaperMuted.value ||
+                GlobalAudio.player.playing ||
+                GlobalAudio.videoPlaybackActive.value)
+            ? 0
+            : 100,
+      );
+    } catch (error) {
+      debugPrint('PLAYit Pro wallpaper volume update failed: $error');
+    }
+  }
+
+  Future<void> _startLoop() async {
+    if (_opening || _disposed) return;
+    _opening = true;
+    try {
+      await _player.setVolume(
+        (GlobalAudio.appWallpaperMuted.value ||
+                GlobalAudio.player.playing ||
+                GlobalAudio.videoPlaybackActive.value)
+            ? 0
+            : 100,
+      );
+      await _player.setPlaylistMode(PlaylistMode.loop);
+      await _player.open(Media(widget.path), play: true);
+    } catch (error) {
+      debugPrint('PLAYit Pro app video wallpaper failed: $error');
+    } finally {
+      _opening = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // Stop rendering/audio while the app is not visible. The same player is
+      // retained so it can resume without requiring an app restart.
+      unawaited(_player.pause());
+    } else if (state == AppLifecycleState.resumed) {
+      // media_kit may pause its texture when Android backgrounds the Activity.
+      // Explicitly re-apply volume and resume the existing looping player.
+      Future<void>.delayed(const Duration(milliseconds: 350), () async {
+        if (!mounted || _disposed ||
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+        await _applyWallpaperVolume();
+        try {
+          if (!_player.state.playing) await _player.play();
+        } catch (error) {
+          debugPrint('PLAYit Pro app video wallpaper resume failed: $error');
+          // Re-open only if the native player lost its media after backgrounding.
+          if (!_disposed && !_opening) await _startLoop();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    GlobalAudio.appWallpaperMuted.removeListener(_applyWallpaperVolume);
+    GlobalAudio.videoPlaybackActive.removeListener(_applyWallpaperVolume);
+    _musicStateSubscription?.cancel();
+    _player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Video(
+        controller: _controller,
+        fit: BoxFit.cover,
+        controls: NoVideoControls,
+      );
+}
+
+
+class AppWallpaperBackground extends StatelessWidget {
+  final String? wall;
+  final double opacity;
+  final double blur;
+  final Widget child;
+
+  const AppWallpaperBackground({
+    super.key,
+    required this.wall,
+    required this.opacity,
+    required this.blur,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<String?>(
+      valueListenable: GlobalAudio.appWallpaperVideoPath,
+      builder: (_, videoPath, __) {
+        final validVideo = videoPath != null && File(videoPath).existsSync();
+        final validImage = !validVideo && wall != null && File(wall!).existsSync();
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (validVideo)
+              AppVideoWallpaperView(key: ValueKey(videoPath), path: videoPath!)
+            else if (validImage)
+              Image(
+                image: ResizeImage(FileImage(File(wall!)), width: 1080),
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.low,
+              )
+            else
+              const ColoredBox(color: Color(0xE6000000)),
+            BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+              child: ColoredBox(
+                color: Colors.black.withValues(
+                  alpha: (validVideo || validImage) ? opacity : 0.0,
+                ),
+              ),
+            ),
+            child,
+          ],
+        );
+      },
+    );
+  }
+}
+
 class GlobalAudio {
   static final ja.AudioPlayer player = ja.AudioPlayer();
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier<AssetEntity?>(null);
@@ -715,6 +875,13 @@ class GlobalAudio {
   static final ValueNotifier<String?> appWallpaperVideoPath = ValueNotifier<String?>(null);
   // Live wallpaper audio is muted by default; the user can explicitly enable it.
   static final ValueNotifier<bool> appWallpaperMuted = ValueNotifier<bool>(true);
+  // True while a foreground video player is actively playing.
+  static final ValueNotifier<bool> videoPlaybackActive = ValueNotifier<bool>(false);
+  // Secondary screens temporarily take over the wallpaper surface.
+  static final ValueNotifier<bool> wallpaperScreenActive = ValueNotifier<bool>(false);
+  // Per-song looping video artwork; paths are persisted by the library UI.
+  static final Map<String, String> songVideoCovers = <String, String>{};
+  static final ValueNotifier<int> songVideoCoverRevision = ValueNotifier<int>(0);
   // Dedicated artwork for Android media controls; falls back to the app wallpaper.
   static String? mediaControlWallPath;
   static double opacity = 0.55;
@@ -1464,6 +1631,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       if (mounted && d > Duration.zero) setState(() => _dur = d);
     }));
     _subsList.add(_player.stream.playing.listen((pl) {
+      GlobalAudio.videoPlaybackActive.value = pl;
       if (mounted) setState(() => _playing = pl);
     }));
     _subsList.add(_player.stream.tracks.listen((_) {
@@ -2411,6 +2579,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    GlobalAudio.videoPlaybackActive.value = false;
     _player.dispose();
     _zoomController.dispose();
     super.dispose();
@@ -2547,7 +2716,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: Colors.black,
+                    color: Colors.transparent,
                     border: Border.all(color: widget.accent, width: 2),
                     borderRadius: BorderRadius.circular(4),
                   ),
@@ -2628,7 +2797,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                 bottom: 0,
                 child: Center(
                   child: Material(
-                    color: const Color(0xE6000000),
+                    color: Colors.transparent,
                     borderRadius: BorderRadius.circular(30),
                     child: IconButton(
                       tooltip: 'Unlock',
@@ -2650,7 +2819,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                 bottom: 0,
                 child: Center(
                   child: Material(
-                    color: const Color(0xE6000000),
+                    color: Colors.transparent,
                     borderRadius: BorderRadius.circular(30),
                     child: IconButton(
                       tooltip: 'Screen Capture',
@@ -2848,6 +3017,52 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   }
 }
 
+class LiveSongVideoCover extends StatefulWidget {
+  final String path;
+  const LiveSongVideoCover({super.key, required this.path});
+
+  @override
+  State<LiveSongVideoCover> createState() => _LiveSongVideoCoverState();
+}
+
+class _LiveSongVideoCoverState extends State<LiveSongVideoCover> {
+  late final Player _player;
+  late final VideoController _controller;
+  bool _disposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _player = Player();
+    _controller = VideoController(_player);
+    _start();
+  }
+
+  Future<void> _start() async {
+    try {
+      await _player.setVolume(0);
+      await _player.setPlaylistMode(PlaylistMode.loop);
+      if (!_disposed) await _player.open(Media(widget.path), play: true);
+    } catch (error) {
+      debugPrint('PLAYit Pro song video cover failed: $error');
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 132,
+        height: 132,
+        child: Video(controller: _controller, fit: BoxFit.cover, controls: NoVideoControls),
+      );
+}
+
 class VinylAudioPlayer extends StatefulWidget {
   final Color accent;
   final String? wall;
@@ -3019,15 +3234,15 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
         if (song == null) return const Scaffold(backgroundColor: Colors.black);
         final isFav = _favs.contains(song.id);
 
-        return Container(
+        return AppWallpaperBackground(wall: widget.wall, opacity: 0.0, blur: 0.0, child: Container(
           decoration: BoxDecoration(
-            color: const Color(0xE6000000),
-            image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+            color: GlobalAudio.appWallpaperVideoPath.value != null ? Colors.transparent : const Color(0xE6000000),
+            image: widget.wall != null && GlobalAudio.appWallpaperVideoPath.value == null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
           ),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
             child: Scaffold(
-              backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.opacity : 0.0),
+              backgroundColor: Colors.black.withValues(alpha: (widget.wall != null || GlobalAudio.appWallpaperVideoPath.value != null) ? widget.opacity : 0.0),
               appBar: AppBar(
                 backgroundColor: Colors.transparent,
                 title: Text(song.title ?? 'Unknown Track', maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -3073,16 +3288,28 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                                   ),
                                   child: Center(
                                     child: ClipOval(
-                                      child: (_songArts[song.id] != null && File(_songArts[song.id]!).existsSync())
-                                          ? Image(
-                                              image: ResizeImage(FileImage(File(_songArts[song.id]!)), width: 400),
-                                              width: 132, height: 132, fit: BoxFit.cover,
-                                            )
-                                          : Container(
-                                              width: 132, height: 132,
-                                              decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.black),
-                                              child: Icon(Icons.music_note_rounded, color: widget.accent, size: 42),
-                                            ),
+                                      child: ValueListenableBuilder<int>(
+                                        valueListenable: GlobalAudio.songVideoCoverRevision,
+                                        builder: (_, __, ___) {
+                                          final videoPath = GlobalAudio.songVideoCovers[song.id];
+                                          if (videoPath != null && File(videoPath).existsSync()) {
+                                            return LiveSongVideoCover(
+                                              key: ValueKey('song-video-cover-${song.id}-$videoPath'),
+                                              path: videoPath,
+                                            );
+                                          }
+                                          return (_songArts[song.id] != null && File(_songArts[song.id]!).existsSync())
+                                              ? Image(
+                                                  image: ResizeImage(FileImage(File(_songArts[song.id]!)), width: 400),
+                                                  width: 132, height: 132, fit: BoxFit.cover,
+                                                )
+                                              : Container(
+                                                  width: 132, height: 132,
+                                                  decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.black),
+                                                  child: Icon(Icons.music_note_rounded, color: widget.accent, size: 42),
+                                                );
+                                        },
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -3249,7 +3476,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
               ),
             ),
           ),
-        );
+        ));
       },
     );
   }

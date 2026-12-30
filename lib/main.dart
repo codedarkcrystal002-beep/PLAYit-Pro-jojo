@@ -1163,17 +1163,39 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           ],
                         ),
                       )
-                    : Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: widget.accent.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(10),
-                          image: artPath != null && File(artPath).existsSync()
-                              ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
-                              : null,
-                        ),
-                        child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
+                    : ValueListenableBuilder<int>(
+                        valueListenable: GlobalAudio.songVideoCoverRevision,
+                        builder: (_, __, ___) {
+                          // Only the currently selected/playing song gets a live
+                          // video surface in the list. This avoids creating a
+                          // separate decoder for every row in a long library.
+                          final videoPath = isPlayingThisSong
+                              ? GlobalAudio.songVideoCovers[item.id]
+                              : null;
+                          if (videoPath != null && File(videoPath).existsSync()) {
+                            return ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: LiveSongVideoCover(
+                                key: ValueKey('song-list-video-cover-${item.id}-$videoPath'),
+                                path: videoPath,
+                                size: 48,
+                              ),
+                            );
+                          }
+                          final hasArt = artPath != null && File(artPath).existsSync();
+                          return Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: widget.accent.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(10),
+                              image: hasArt
+                                  ? DecorationImage(image: FileImage(File(artPath!)), fit: BoxFit.cover)
+                                  : null,
+                            ),
+                            child: hasArt ? null : Icon(Icons.music_note, color: widget.accent),
+                          );
+                        },
                       ),
                 title: Text(
                   item.title ?? 'Unknown',

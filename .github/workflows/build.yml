@@ -461,6 +461,44 @@ jobs:
           flutter pub add video_thumbnail
           flutter pub get
 
+          # Verify ML Kit Translation is included in Flutter's generated native
+          # plugin registration before building. This is diagnostic only: it does
+          # not manually register plugins or alter the runtime engine.
+          python3 - <<'PYMLKIT'
+          from pathlib import Path
+          import json
+
+          dependencies_file = Path(".flutter-plugins-dependencies")
+          if not dependencies_file.is_file():
+              raise SystemExit("ERROR: .flutter-plugins-dependencies was not generated")
+
+          dependencies = json.loads(dependencies_file.read_text())
+          android_plugins = dependencies.get("plugins", {}).get("android", [])
+          translation_entries = [
+              item for item in android_plugins
+              if item.get("name") == "google_mlkit_translation"
+          ]
+          if not translation_entries:
+              raise SystemExit(
+                  "ERROR: google_mlkit_translation is missing from Flutter's Android plugin discovery. "
+                  "Check pubspec.yaml and dependency resolution."
+              )
+
+          registrants = list(Path("android/app").rglob("GeneratedPluginRegistrant.java"))
+          registrants += list(Path("android/app").rglob("GeneratedPluginRegistrant.kt"))
+          if not registrants:
+              raise SystemExit("ERROR: GeneratedPluginRegistrant was not generated")
+
+          registrant_text = "\n".join(path.read_text(errors="replace") for path in registrants)
+          if "google_mlkit_translation" not in registrant_text.lower():
+              raise SystemExit(
+                  "ERROR: google_mlkit_translation was discovered by Flutter but is absent "
+                  "from GeneratedPluginRegistrant. Native plugin registration is incomplete."
+              )
+
+          print("SUCCESS: google_mlkit_translation is present in Android plugin discovery and GeneratedPluginRegistrant.")
+          PYMLKIT
+
           # Patch the legacy Android repository declaration if this plugin version uses it. 0.5.6 still references the retired jcenter() repository.
           # Replace it in the resolved pub-cache Android Gradle file before Gradle config.
           python3 - <<'PYTHUMB'

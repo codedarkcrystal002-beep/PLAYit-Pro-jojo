@@ -3293,7 +3293,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
 class LiveSongVideoCover extends StatefulWidget {
   final String path;
-  const LiveSongVideoCover({super.key, required this.path});
+  final double size;
+  const LiveSongVideoCover({super.key, required this.path, this.size = 132});
 
   @override
   State<LiveSongVideoCover> createState() => _LiveSongVideoCoverState();
@@ -3331,8 +3332,8 @@ class _LiveSongVideoCoverState extends State<LiveSongVideoCover> {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: 132,
-        height: 132,
+        width: widget.size,
+        height: widget.size,
         child: Video(controller: _controller, fit: BoxFit.cover, controls: NoVideoControls),
       );
 }

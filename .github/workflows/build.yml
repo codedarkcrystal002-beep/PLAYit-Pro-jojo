@@ -211,6 +211,7 @@ jobs:
           import android.app.NotificationManager
           import android.content.pm.PackageManager
           import android.os.Build
+          import android.os.Bundle
           import android.Manifest
           import android.provider.MediaStore
           import android.media.audiofx.BassBoost
@@ -218,6 +219,7 @@ jobs:
           import android.media.audiofx.PresetReverb
           import android.media.audiofx.Virtualizer
           import com.ryanheise.audioservice.AudioServiceFragmentActivity
+          import com.ryanheise.audioservice.AudioServicePlugin
           import com.google_mlkit_translation.GoogleMlKitTranslationPlugin
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
@@ -228,6 +230,18 @@ jobs:
               private var bassBoost: BassBoost? = null
               private var virtualizer: Virtualizer? = null
               private var reverb: PresetReverb? = null
+
+              override fun onCreate(savedInstanceState: Bundle?) {{
+                  // Attach ML Kit to AudioService's shared engine before the
+                  // FlutterFragmentActivity attaches its cached Flutter view.
+                  // AudioServiceFragmentActivity prewarms this same engine in
+                  // its own onCreate, so this lookup reuses that engine.
+                  val sharedEngine = AudioServicePlugin.getFlutterEngine(this)
+                  if (!sharedEngine.plugins.has(GoogleMlKitTranslationPlugin::class.java)) {{
+                      sharedEngine.plugins.add(GoogleMlKitTranslationPlugin())
+                  }}
+                  super.onCreate(savedInstanceState)
+              }}
 
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
                   super.configureFlutterEngine(flutterEngine)

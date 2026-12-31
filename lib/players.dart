@@ -1408,6 +1408,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   bool _hinglishSubtitleEnabled = false;
   OnDeviceTranslator? _hinglishTranslator;
   bool _hinglishFirstTranslationPending = true;
+  bool _hinglishModelReady = false;
+  Future<void> _hinglishTranslationQueue = Future<void>.value();
   final Map<String, String> _hinglishTranslationCache = <String, String>{};
   int _subtitleTranslationToken = 0;
   bool _hinglishPreparing = false;
@@ -1417,9 +1419,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   final Set<String> _hinglishPrefetching = <String>{};
   // Translations still running, so dispose() can close the translator after them.
   final Set<Future<void>> _pendingTranslations = <Future<void>>{};
-  // ML Kit's native translator can fail when multiple subtitle cues reach it
-  // at once. Keep all requests on one translator strictly sequential.
-  Future<void> _translationQueue = Future<void>.value();
   // Blocks new translation calls as soon as this State starts disposing.
   bool _hinglishDisposing = false;
   double _zoomScale = 1.0;
@@ -1435,9 +1434,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _idx = widget.initialIndex;
     _localFavIds = Set<String>.from(widget.favIds);
-    // Keep app-wallpaper audio paused for the entire foreground video-player
-    // screen, including while the video itself is paused. Resume only on close.
-    GlobalAudio.videoPlaybackActive.value = true;
     _player = Player();
     unawaited(_attachEmbeddedSubtitleObserver());
     if (_player.platform is NativePlayer) {
@@ -1598,15 +1594,20 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);
 
   Future<void> _prepareHinglishTranslation() async {
-    if (_hinglishDisposing || !mounted) return;
-    // ML Kit's translateText() downloads the English/Hindi models automatically
-    // when they are missing, then keeps them on-device for later offline use.
-    // Avoid the explicit ModelManager channel: on this device it is throwing a
-    // native NullPointerException during downloadModel().
-    _hinglishTranslator ??= OnDeviceTranslator(
+    if (_hinglishDisposing || !mounted || _hinglishModelReady) return;
+    // ML Kit downloads the English/Hindi models on the first translation and
+    // stores them on-device. A short warm-up verifies setup before enabling the
+    // feature; after this succeeds, later translations can run offline.
+    // Avoid the explicit ModelManager channel, which previously threw a native
+    // NullPointerException on this device.
+    final translator = _hinglishTranslator ??= OnDeviceTranslator(
       sourceLanguage: TranslateLanguage.english,
       targetLanguage: TranslateLanguage.hindi,
     );
+    await _translateCue(translator, 'Hello');
+    if (_hinglishDisposing || !mounted) return;
+    _hinglishModelReady = true;
+    _hinglishFirstTranslationPending = false;
   }
 
   String _shortError(Object error) {
@@ -1627,21 +1628,20 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     if (_hinglishDisposing || !mounted) {
       throw StateError('Hinglish translator is no longer available');
     }
-    // Queue native calls: subtitle stream updates and background prefetch can
-    // overlap, but one ML Kit Translator instance should process one cue at a
-    // time. The queue itself always settles so one failed cue cannot block all
-    // later translations.
-    final request = _translationQueue.then<String>((_) async {
+
+    // ML Kit's native translator is shared by subtitle updates and prefetch.
+    // Serialize every native call so overlapping cues cannot race inside the
+    // on-device model/runtime (which produced native NullPointerExceptions).
+    final request = _hinglishTranslationQueue.then<String>((_) async {
       if (_hinglishDisposing || !mounted) {
         throw StateError('Hinglish translator is no longer available');
       }
       return await translator.translateText(text);
     });
-    _translationQueue = request.then<void>((_) {}, onError: (Object _) {});
-
-    // This companion future always settles successfully and lets dispose()
-    // wait for the queued native request even when translation itself fails.
+    // Keep the queue alive after a failed request and let dispose() wait until
+    // all native work already queued has completely settled.
     final settled = request.then<void>((_) {}, onError: (Object _) {});
+    _hinglishTranslationQueue = settled;
     _pendingTranslations.add(settled);
     try {
       return await request;
@@ -1735,8 +1735,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       debugPrint('PLAYit Pro Hinglish translation failed: $error');
       if (mounted && token == _subtitleTranslationToken) {
         setState(() => _subtitleText = cleaned);
-        _showToast('Hinglish translation failed: ${_shortError(error)}',
-            duration: const Duration(seconds: 4));
+        _showToast('Hinglish setup failed. First-time model download needs internet; after setup it works offline. ${_shortError(error)}',
+            duration: const Duration(seconds: 6));
       }
     }
   }
@@ -1787,6 +1787,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       if (mounted && d > Duration.zero) setState(() => _dur = d);
     }));
     _subsList.add(_player.stream.playing.listen((pl) {
+      GlobalAudio.videoPlaybackActive.value = pl;
       if (mounted) setState(() => _playing = pl);
     }));
     _subsList.add(_player.stream.tracks.listen((_) {
@@ -2223,8 +2224,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                           _showToast('Hinglish conversion enabled');
                         } catch (error) {
                           if (mounted) {
-                            _showToast('Model download failed: ${_shortError(error)}. Tap to retry.',
-                                duration: const Duration(seconds: 5));
+                            _showToast('Hinglish model setup failed. Connect to internet for the first setup, then it works offline. Tap to retry. ${_shortError(error)}',
+                                duration: const Duration(seconds: 6));
                           }
                           debugPrint('PLAYit Pro translation model setup failed: $error');
                         } finally {
@@ -3228,103 +3229,46 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
 class LiveSongVideoCover extends StatefulWidget {
   final String path;
-  final double size;
-  const LiveSongVideoCover({super.key, required this.path, this.size = 132});
+  const LiveSongVideoCover({super.key, required this.path});
 
   @override
   State<LiveSongVideoCover> createState() => _LiveSongVideoCoverState();
 }
 
-class _LiveSongVideoCoverState extends State<LiveSongVideoCover>
-    with WidgetsBindingObserver {
+class _LiveSongVideoCoverState extends State<LiveSongVideoCover> {
   late final Player _player;
   late final VideoController _controller;
-  Route<dynamic>? _route;
   bool _disposed = false;
-  bool _opening = false;
-  bool _opened = false;
-  bool _showCover = true;
-
-  late final void Function(bool) _routeListener = (keepWallpaper) {
-    if (!mounted || _showCover == keepWallpaper) return;
-    setState(() => _showCover = keepWallpaper);
-    if (keepWallpaper) {
-      unawaited(_start());
-    } else {
-      unawaited(_player.pause());
-    }
-  };
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _player = Player();
     _controller = VideoController(_player);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final route = ModalRoute.of(context);
-    if (route != _route) {
-      if (_route != null) playitRouteObserver.unsubscribe(_route!, _routeListener);
-      _route = route;
-      if (route != null) {
-        playitRouteObserver.subscribe(route, _routeListener);
-        _showCover = route.isCurrent;
-      }
-    }
-    if (_showCover) unawaited(_start());
+    _start();
   }
 
   Future<void> _start() async {
-    if (_disposed || !_showCover || _opening ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
-    _opening = true;
     try {
       await _player.setVolume(0);
       await _player.setPlaylistMode(PlaylistMode.loop);
-      if (_disposed || !_showCover) return;
-      if (!_opened) {
-        await _player.open(Media(widget.path), play: true);
-        _opened = true;
-      } else if (!_player.state.playing) {
-        await _player.play();
-      }
+      if (!_disposed) await _player.open(Media(widget.path), play: true);
     } catch (error) {
       debugPrint('PLAYit Pro song video cover failed: $error');
-    } finally {
-      _opening = false;
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
-      unawaited(_player.pause());
-    } else if (state == AppLifecycleState.resumed && _showCover) {
-      Future<void>.delayed(const Duration(milliseconds: 250), () {
-        if (mounted && !_disposed) unawaited(_start());
-      });
     }
   }
 
   @override
   void dispose() {
     _disposed = true;
-    WidgetsBinding.instance.removeObserver(this);
-    if (_route != null) playitRouteObserver.unsubscribe(_route!, _routeListener);
     _player.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: widget.size,
-        height: widget.size,
+        width: 132,
+        height: 132,
         child: Video(controller: _controller, fit: BoxFit.cover, controls: NoVideoControls),
       );
 }

@@ -218,6 +218,7 @@ jobs:
           import android.media.audiofx.PresetReverb
           import android.media.audiofx.Virtualizer
           import com.ryanheise.audioservice.AudioServiceFragmentActivity
+          import com.google_mlkit_translation.GoogleMlKitTranslationPlugin
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
 
@@ -230,6 +231,14 @@ jobs:
 
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
                   super.configureFlutterEngine(flutterEngine)
+                  // AudioServiceFragmentActivity supplies a cached/shared engine.
+                  // Flutter's base configure method intentionally skips automatic
+                  // registration for host-provided engines. Ensure only this
+                  // required ML Kit plugin is attached, without registering the
+                  // full GeneratedPluginRegistrant a second time.
+                  if (!flutterEngine.plugins.has(GoogleMlKitTranslationPlugin::class.java)) {{
+                      flutterEngine.plugins.add(GoogleMlKitTranslationPlugin())
+                  }}
                   MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
                       .setMethodCallHandler {{ call, result ->
                           try {{
@@ -451,6 +460,8 @@ jobs:
               raise SystemExit("ERROR: MainActivity is not connected to AudioServiceFragmentActivity")
           if '"getMediaNotificationDiagnostics"' not in generated_source:
               raise SystemExit("ERROR: Music notification diagnostic method was not generated")
+          if "GoogleMlKitTranslationPlugin::class.java" not in generated_source or "plugins.add(GoogleMlKitTranslationPlugin())" not in generated_source:
+              raise SystemExit("ERROR: Conditional ML Kit registration was not generated")
           icon_file = Path("android/app/src/main/res/drawable/ic_stat_playit.xml")
           if not icon_file.exists():
               raise SystemExit("ERROR: Dedicated media notification icon was not generated")

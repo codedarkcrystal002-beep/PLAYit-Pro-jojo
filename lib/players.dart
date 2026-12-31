@@ -1611,13 +1611,31 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     return text.length > 160 ? '${text.substring(0, 160)}…' : text;
   }
 
-  void _showHinglishDiagnostic(
+  Future<void> _showHinglishDiagnostic(
     Object error, {
     required String stage,
     StackTrace? stackTrace,
-  }) {
+  }) async {
     if (!mounted || _hinglishDiagnosticShowing) return;
     _hinglishDiagnosticShowing = true;
+
+    // Query the native activity's actual shared FlutterEngine. This distinguishes
+    // a missing plugin registration from a Dart-side channel/engine mismatch.
+    String nativeEngineDiagnostic;
+    try {
+      final nativeResult = await const MethodChannel('com.playit.pro/audio_fx')
+          .invokeMapMethod<String, dynamic>('getMlKitRegistrationDiagnostics')
+          .timeout(const Duration(seconds: 4));
+      nativeEngineDiagnostic = nativeResult == null
+          ? 'Native ML Kit registration probe: returned no data'
+          : nativeResult.entries.map((entry) => '${entry.key}: ${entry.value}').join('\n');
+    } catch (probeError) {
+      nativeEngineDiagnostic = 'Native ML Kit registration probe failed: $probeError';
+    }
+    if (!mounted) {
+      _hinglishDiagnosticShowing = false;
+      return;
+    }
 
     final isMissingPlugin = error is MissingPluginException;
     final platformDetails = error is PlatformException
@@ -1641,11 +1659,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       'Hinglish mode enabled: $_hinglishSubtitleEnabled',
       'First translation pending: $_hinglishFirstTranslationPending',
       'Operating system: ${Platform.operatingSystem}',
+      'Native engine/plugin probe:\n$nativeEngineDiagnostic',
       'OS version: ${Platform.operatingSystemVersion}',
       platformDetails,
       if (stackTrace != null) 'Stack trace:\n$stackTrace',
       '',
-      'Note: This report records the Dart-side failure. It cannot independently prove native plugin attachment or FlutterEngine identity.',
+      'Note: The native probe reports plugin attachment on the Activity shared FlutterEngine. Compare its engine identity and attachment status with the failure.',
     ].join('\n');
 
     debugPrint(report);
@@ -1791,11 +1810,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         setState(() => _subtitleText = cleaned);
         _showToast('Hinglish translation failed: ${_shortError(error)}',
             duration: const Duration(seconds: 4));
-        _showHinglishDiagnostic(
+        unawaited(_showHinglishDiagnostic(
           error,
           stage: 'Subtitle cue translation',
           stackTrace: stackTrace,
-        );
+        ));
       }
     }
   }
@@ -2285,11 +2304,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                           if (mounted) {
                             _showToast('Model setup failed: ${_shortError(error)}. See diagnostic.',
                                 duration: const Duration(seconds: 5));
-                            _showHinglishDiagnostic(
+                            unawaited(_showHinglishDiagnostic(
                               error,
                               stage: 'Translator setup / first initialization',
                               stackTrace: stackTrace,
-                            );
+                            ));
                           }
                           debugPrint('PLAYit Pro translation model setup failed: $error');
                         } finally {

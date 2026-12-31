@@ -219,8 +219,6 @@ jobs:
           import android.media.audiofx.PresetReverb
           import android.media.audiofx.Virtualizer
           import com.ryanheise.audioservice.AudioServiceFragmentActivity
-          import com.ryanheise.audioservice.AudioServicePlugin
-          import com.google_mlkit_translation.GoogleMlKitTranslationPlugin
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
 
@@ -231,28 +229,8 @@ jobs:
               private var virtualizer: Virtualizer? = null
               private var reverb: PresetReverb? = null
 
-              override fun onCreate(savedInstanceState: Bundle?) {{
-                  // Attach ML Kit to AudioService's shared engine before the
-                  // FlutterFragmentActivity attaches its cached Flutter view.
-                  // AudioServiceFragmentActivity prewarms this same engine in
-                  // its own onCreate, so this lookup reuses that engine.
-                  val sharedEngine = AudioServicePlugin.getFlutterEngine(this)
-                  if (!sharedEngine.plugins.has(GoogleMlKitTranslationPlugin::class.java)) {{
-                      sharedEngine.plugins.add(GoogleMlKitTranslationPlugin())
-                  }}
-                  super.onCreate(savedInstanceState)
-              }}
-
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
                   super.configureFlutterEngine(flutterEngine)
-                  // AudioServiceFragmentActivity supplies a cached/shared engine.
-                  // Flutter's base configure method intentionally skips automatic
-                  // registration for host-provided engines. Ensure only this
-                  // required ML Kit plugin is attached, without registering the
-                  // full GeneratedPluginRegistrant a second time.
-                  if (!flutterEngine.plugins.has(GoogleMlKitTranslationPlugin::class.java)) {{
-                      flutterEngine.plugins.add(GoogleMlKitTranslationPlugin())
-                  }}
                   MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
                       .setMethodCallHandler {{ call, result ->
                           try {{
@@ -474,8 +452,6 @@ jobs:
               raise SystemExit("ERROR: MainActivity is not connected to AudioServiceFragmentActivity")
           if '"getMediaNotificationDiagnostics"' not in generated_source:
               raise SystemExit("ERROR: Music notification diagnostic method was not generated")
-          if "GoogleMlKitTranslationPlugin::class.java" not in generated_source or "plugins.add(GoogleMlKitTranslationPlugin())" not in generated_source:
-              raise SystemExit("ERROR: Conditional ML Kit registration was not generated")
           icon_file = Path("android/app/src/main/res/drawable/ic_stat_playit.xml")
           if not icon_file.exists():
               raise SystemExit("ERROR: Dedicated media notification icon was not generated")
@@ -485,6 +461,60 @@ jobs:
           # Ensure the package imported by main.dart is declared before resolution.
           flutter pub add video_thumbnail
           flutter pub get
+
+          # AudioService starts Dart inside getFlutterEngine(). Attach ML Kit to
+          # that exact engine before executeDartEntrypoint(), not later in MainActivity.
+          python3 - <<'PYAUDIOSERVICE'
+          from pathlib import Path
+          import json
+          from urllib.parse import urlparse, unquote
+
+          config_path = Path(".dart_tool/package_config.json")
+          if not config_path.is_file():
+              raise SystemExit("ERROR: Dart package_config.json was not generated")
+          config = json.loads(config_path.read_text())
+          packages = [item for item in config.get("packages", []) if item.get("name") == "audio_service"]
+          if len(packages) != 1:
+              raise SystemExit(f"ERROR: expected one resolved audio_service package, found {len(packages)}")
+          root_uri = packages[0]["rootUri"]
+          parsed = urlparse(root_uri)
+          package_root = Path(unquote(parsed.path)) if parsed.scheme == "file" else (config_path.parent / root_uri).resolve()
+          source = package_root / "android/src/main/java/com/ryanheise/audioservice/AudioServicePlugin.java"
+          if not source.is_file():
+              raise SystemExit(f"ERROR: resolved AudioServicePlugin.java not found: {source}")
+          text = source.read_text()
+          marker = "// PLAYIT_PRO_MLKIT_REGISTER_BEFORE_DART"
+          if marker not in text:
+              import_line = "import io.flutter.embedding.engine.plugins.FlutterPlugin;"
+              if import_line not in text:
+                  package_end = text.find("\n", text.find("package "))
+                  if package_end < 0:
+                      raise SystemExit("ERROR: could not locate AudioServicePlugin.java package declaration")
+                  text = text[:package_end + 1] + "\n" + import_line + text[package_end + 1:]
+
+              entrypoint = "flutterEngine.getDartExecutor().executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault());"
+              if text.count(entrypoint) != 1:
+                  raise SystemExit(f"ERROR: expected one AudioService Dart entrypoint call, found {text.count(entrypoint)}")
+              registration = (
+                  "// PLAYIT_PRO_MLKIT_REGISTER_BEFORE_DART\n"
+                  "            try {\n"
+                  "                Class pluginClass = Class.forName(\"com.google_mlkit_translation.GoogleMlKitTranslationPlugin\");\n"
+                  "                if (!flutterEngine.getPlugins().has(pluginClass)) {\n"
+                  "                    FlutterPlugin plugin = (FlutterPlugin) pluginClass.getDeclaredConstructor().newInstance();\n"
+                  "                    flutterEngine.getPlugins().add(plugin);\n"
+                  "                }\n"
+                  "            } catch (Exception e) {\n"
+                  "                throw new RuntimeException(\"Failed to attach ML Kit Translation before AudioService Dart startup\", e);\n"
+                  "            }\n"
+              )
+              text = text.replace(entrypoint, registration + "            " + entrypoint, 1)
+              source.write_text(text)
+
+          verify = source.read_text()
+          if marker not in verify or "com.google_mlkit_translation.GoogleMlKitTranslationPlugin" not in verify or verify.index(marker) > verify.index("executeDartEntrypoint"):
+              raise SystemExit("ERROR: ML Kit was not inserted before AudioService starts Dart")
+          print(f"SUCCESS: ML Kit registration is placed before Dart startup in {source}")
+          PYAUDIOSERVICE
 
           # Verify ML Kit Translation is included in Flutter's generated native
           # plugin registration before building. This is diagnostic only: it does

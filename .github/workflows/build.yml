@@ -232,6 +232,13 @@ jobs:
 
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
                   super.configureFlutterEngine(flutterEngine)
+                  // Bind the translation handler directly to the Activity's exact
+                  // FlutterEngine messenger. The plugin registry probe can report
+                  // the plugin class as attached even when this channel has no handler.
+                  MethodChannel(
+                      flutterEngine.dartExecutor.binaryMessenger,
+                      "google_mlkit_on_device_translator"
+                  ).setMethodCallHandler(com.google_mlkit_translation.TextTranslator())
                   MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
                       .setMethodCallHandler {{ call, result ->
                           try {{
@@ -468,6 +475,8 @@ jobs:
           }}
           '''
 
+          if '"google_mlkit_on_device_translator"' not in kotlin_source or 'com.google_mlkit_translation.TextTranslator()' not in kotlin_source:
+              raise SystemExit("ERROR: Direct ML Kit translation channel handler is missing from MainActivity")
           main_file.write_text(kotlin_source)
           generated_source = main_file.read_text()
           if "class MainActivity : AudioServiceFragmentActivity()" not in generated_source:

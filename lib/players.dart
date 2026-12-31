@@ -1408,8 +1408,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   bool _hinglishSubtitleEnabled = false;
   OnDeviceTranslator? _hinglishTranslator;
   bool _hinglishFirstTranslationPending = true;
-  bool _hinglishModelReady = false;
-  Future<void> _hinglishTranslationQueue = Future<void>.value();
   final Map<String, String> _hinglishTranslationCache = <String, String>{};
   int _subtitleTranslationToken = 0;
   bool _hinglishPreparing = false;
@@ -1421,6 +1419,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   final Set<Future<void>> _pendingTranslations = <Future<void>>{};
   // Blocks new translation calls as soon as this State starts disposing.
   bool _hinglishDisposing = false;
+  bool _hinglishDiagnosticShowing = false;
   double _zoomScale = 1.0;
   int _zoomPercent = 100;
   bool _showZoomIndicator = false;
@@ -1594,20 +1593,15 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);
 
   Future<void> _prepareHinglishTranslation() async {
-    if (_hinglishDisposing || !mounted || _hinglishModelReady) return;
-    // ML Kit downloads the English/Hindi models on the first translation and
-    // stores them on-device. A short warm-up verifies setup before enabling the
-    // feature; after this succeeds, later translations can run offline.
-    // Avoid the explicit ModelManager channel, which previously threw a native
-    // NullPointerException on this device.
-    final translator = _hinglishTranslator ??= OnDeviceTranslator(
+    if (_hinglishDisposing || !mounted) return;
+    // ML Kit's translateText() downloads the English/Hindi models automatically
+    // when they are missing, then keeps them on-device for later offline use.
+    // Avoid the explicit ModelManager channel: on this device it is throwing a
+    // native NullPointerException during downloadModel().
+    _hinglishTranslator ??= OnDeviceTranslator(
       sourceLanguage: TranslateLanguage.english,
       targetLanguage: TranslateLanguage.hindi,
     );
-    await _translateCue(translator, 'Hello');
-    if (_hinglishDisposing || !mounted) return;
-    _hinglishModelReady = true;
-    _hinglishFirstTranslationPending = false;
   }
 
   String _shortError(Object error) {
@@ -1615,6 +1609,76 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         ? (error.message ?? error.code)
         : error.toString();
     return text.length > 160 ? '${text.substring(0, 160)}…' : text;
+  }
+
+  void _showHinglishDiagnostic(
+    Object error, {
+    required String stage,
+    StackTrace? stackTrace,
+  }) {
+    if (!mounted || _hinglishDiagnosticShowing) return;
+    _hinglishDiagnosticShowing = true;
+
+    final isMissingPlugin = error is MissingPluginException;
+    final platformDetails = error is PlatformException
+        ? 'Platform error code: ${error.code}\n'
+            'Platform error message: ${error.message ?? 'unavailable'}\n'
+            'Platform error details: ${error.details ?? 'unavailable'}'
+        : 'Platform error details: not provided';
+    final report = <String>[
+      'PLAYit Pro Hinglish Translation Diagnostic',
+      'Date: ${DateTime.now().toIso8601String()}',
+      'Stage: $stage',
+      'Status: FAILED',
+      'Error type: ${error.runtimeType}',
+      'Error: $error',
+      'MissingPluginException: $isMissingPlugin',
+      'Expected plugin: google_mlkit_translation',
+      'Expected Android plugin class: com.google_mlkit_translation.GoogleMlKitTranslationPlugin',
+      'Expected method channel: google_mlkit_on_device_translator',
+      'Expected method: nlp#startLanguageTranslator',
+      'Translator object created: ${_hinglishTranslator != null}',
+      'Hinglish mode enabled: $_hinglishSubtitleEnabled',
+      'First translation pending: $_hinglishFirstTranslationPending',
+      'Operating system: ${Platform.operatingSystem}',
+      'OS version: ${Platform.operatingSystemVersion}',
+      platformDetails,
+      if (stackTrace != null) 'Stack trace:\n$stackTrace',
+      '',
+      'Note: This report records the Dart-side failure. It cannot independently prove native plugin attachment or FlutterEngine identity.',
+    ].join('\n');
+
+    debugPrint(report);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Hinglish translation diagnostic'),
+        content: SingleChildScrollView(
+          child: SelectableText(report),
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: report));
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Hinglish diagnostic copied')),
+                );
+              }
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('Copy report'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    ).whenComplete(() {
+      _hinglishDiagnosticShowing = false;
+    });
   }
 
   void _cacheHinglish(String source, String converted) {
@@ -1628,20 +1692,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     if (_hinglishDisposing || !mounted) {
       throw StateError('Hinglish translator is no longer available');
     }
-
-    // ML Kit's native translator is shared by subtitle updates and prefetch.
-    // Serialize every native call so overlapping cues cannot race inside the
-    // on-device model/runtime (which produced native NullPointerExceptions).
-    final request = _hinglishTranslationQueue.then<String>((_) async {
-      if (_hinglishDisposing || !mounted) {
-        throw StateError('Hinglish translator is no longer available');
-      }
-      return await translator.translateText(text);
-    });
-    // Keep the queue alive after a failed request and let dispose() wait until
-    // all native work already queued has completely settled.
+    final request = translator.translateText(text);
+    // This companion future always settles successfully and lets dispose()
+    // wait for the native ML Kit request even when translation itself fails.
     final settled = request.then<void>((_) {}, onError: (Object _) {});
-    _hinglishTranslationQueue = settled;
     _pendingTranslations.add(settled);
     try {
       return await request;
@@ -1731,12 +1785,17 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       if (mounted && token == _subtitleTranslationToken && converted != _subtitleText) {
         setState(() => _subtitleText = converted);
       }
-    } catch (error) {
+    } catch (error, stackTrace) {
       debugPrint('PLAYit Pro Hinglish translation failed: $error');
       if (mounted && token == _subtitleTranslationToken) {
         setState(() => _subtitleText = cleaned);
-        _showToast('Hinglish setup failed. First-time model download needs internet; after setup it works offline. ${_shortError(error)}',
-            duration: const Duration(seconds: 6));
+        _showToast('Hinglish translation failed: ${_shortError(error)}',
+            duration: const Duration(seconds: 4));
+        _showHinglishDiagnostic(
+          error,
+          stage: 'Subtitle cue translation',
+          stackTrace: stackTrace,
+        );
       }
     }
   }
@@ -2222,10 +2281,15 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
                             Navigator.pop(ctx);
                           }
                           _showToast('Hinglish conversion enabled');
-                        } catch (error) {
+                        } catch (error, stackTrace) {
                           if (mounted) {
-                            _showToast('Hinglish model setup failed. Connect to internet for the first setup, then it works offline. Tap to retry. ${_shortError(error)}',
-                                duration: const Duration(seconds: 6));
+                            _showToast('Model setup failed: ${_shortError(error)}. See diagnostic.',
+                                duration: const Duration(seconds: 5));
+                            _showHinglishDiagnostic(
+                              error,
+                              stage: 'Translator setup / first initialization',
+                              stackTrace: stackTrace,
+                            );
                           }
                           debugPrint('PLAYit Pro translation model setup failed: $error');
                         } finally {
@@ -3229,8 +3293,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
 
 class LiveSongVideoCover extends StatefulWidget {
   final String path;
-  final double size;
-  const LiveSongVideoCover({super.key, required this.path, this.size = 132});
+  const LiveSongVideoCover({super.key, required this.path});
 
   @override
   State<LiveSongVideoCover> createState() => _LiveSongVideoCoverState();
@@ -3268,8 +3331,8 @@ class _LiveSongVideoCoverState extends State<LiveSongVideoCover> {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: widget.size,
-        height: widget.size,
+        width: 132,
+        height: 132,
         child: Video(controller: _controller, fit: BoxFit.cover, controls: NoVideoControls),
       );
 }

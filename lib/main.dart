@@ -1064,7 +1064,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  AssetThumbWidget(asset: item, width: 320, height: 220),
+                  AssetThumbWidget(key: ValueKey('video_grid_thumb_${item.id}'), asset: item, width: 320, height: 220),
                   if (_selectionMode)
                     Positioned(
                       top: 6,
@@ -1129,7 +1129,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(8),
-                              child: AssetThumbWidget(asset: item, width: 220, height: 130),
+                              child: AssetThumbWidget(key: ValueKey('media_thumb_${item.id}'), asset: item, width: 220, height: 130),
                             ),
                             Positioned(
                               bottom: 4,
@@ -1571,6 +1571,7 @@ class _AssetThumbWidgetState extends State<AssetThumbWidget> {
   static Future<void> _thumbnailQueue = Future<void>.value();
   Uint8List? _bytes;
   bool _finished = false;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -1578,8 +1579,25 @@ class _AssetThumbWidgetState extends State<AssetThumbWidget> {
     _loadThumbnail();
   }
 
+  @override
+  void didUpdateWidget(covariant AssetThumbWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.asset.id != widget.asset.id ||
+        oldWidget.width != widget.width ||
+        oldWidget.height != widget.height) {
+      _loadGeneration++;
+      _bytes = null;
+      _finished = false;
+      _loadThumbnail();
+    }
+  }
+
   Future<void> _loadThumbnail() async {
-    final key = '${widget.asset.id}_${widget.width}x${widget.height}_frame12s';
+    final generation = ++_loadGeneration;
+    final asset = widget.asset;
+    final width = widget.width;
+    final height = widget.height;
+    final key = '${asset.id}_${width}x${height}_frame12s';
     if (_cache.containsKey(key)) {
       if (mounted) {
         setState(() {
@@ -1598,13 +1616,13 @@ class _AssetThumbWidgetState extends State<AssetThumbWidget> {
     _thumbnailQueue = _thumbnailQueue.then((_) async {
       Uint8List? data;
       try {
-        final file = await widget.asset.file;
+        final file = await asset.file;
         if (file != null && await file.exists()) {
           data = await VideoThumbnail.thumbnailData(
             video: file.path,
             imageFormat: ImageFormat.JPEG,
-            maxWidth: widget.width,
-            maxHeight: widget.height,
+            maxWidth: width,
+            maxHeight: height,
             timeMs: 12000,
             quality: 78,
           );
@@ -1615,8 +1633,8 @@ class _AssetThumbWidgetState extends State<AssetThumbWidget> {
 
       if (data == null || data.isEmpty) {
         try {
-          data = await widget.asset.thumbnailDataWithSize(
-            ThumbnailSize(widget.width, widget.height),
+          data = await asset.thumbnailDataWithSize(
+            ThumbnailSize(width, height),
           );
         } catch (_) {
           data = null;
@@ -1629,7 +1647,7 @@ class _AssetThumbWidgetState extends State<AssetThumbWidget> {
     });
 
     final data = await completer.future;
-    if (!mounted) return;
+    if (!mounted || generation != _loadGeneration || widget.asset.id != asset.id) return;
     setState(() {
       _bytes = data;
       _finished = true;
@@ -1937,7 +1955,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                               height: 58,
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(8),
-                                child: AssetThumbWidget(asset: item, width: 200, height: 120),
+                                child: AssetThumbWidget(key: ValueKey('folder_thumb_${item.id}'), asset: item, width: 200, height: 120),
                               ),
                             )
                           : Container(

@@ -1590,9 +1590,51 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     return _applyConversationalHinglish(out.toString());
   }
 
-  // Applies conservative, context-aware dubbing-style rewrites after Hindi
-  // translation/romanization. Unknown dialogue remains unchanged rather than
-  // being forced through unreliable word-by-word substitutions.
+  // Adapt common English subtitle euphemisms directly, before ML Kit can
+  // flatten their tone into formal Hindi. Rules are whole-dialogue patterns
+  // so profanity is not injected into unrelated sentences.
+  String? _adaptEnglishDubbingDialogue(String input) {
+    final normalized = input
+        .toLowerCase()
+        .replaceAll('’', "'")
+        .replaceAll(RegExp(r"[^a-z0-9\s']"), ' ')
+        .replaceAll(RegExp(r"\s+"), ' ')
+        .trim();
+
+    final rules = <MapEntry<RegExp, String>>[
+      MapEntry(
+        RegExp(r"^(shut up|shut the hell up|shut the fuck up)( and )?(stop talking|don't talk|do not talk|quit talking)( (nonsense|bullshit))?$"),
+        "Shut the fuck up yaar, bakchodi mat kar!",
+      ),
+      MapEntry(
+        RegExp(r"^(you're|you are) (such a |a )?(stupid idiot|complete idiot|fucking idiot|moron|fool|idiot)[.! ]*$"),
+        "Chutiya hai kya tu, yaar?",
+      ),
+      MapEntry(
+        RegExp(r"^(i hate this|i can't stand this|i cannot stand this|i don't like any of this|i do not like any of this|what the hell is this|what the fuck is this|what the hell is going on|what the fuck is going on|what is this bullshit)$"),
+        "Yeh kya chutiyapa chal raha hai idhar?",
+      ),
+      MapEntry(
+        RegExp(r"^(oh crap|oh shit|damn),? (i'm|i am) (completely |totally |so )?(screwed|done for|in deep trouble)[.!]*$"),
+        "Fuck... ab toh buri tarah lag gaye mere.",
+      ),
+      MapEntry(
+        RegExp(r"^(you've got to be kidding me|you have got to be kidding me|are you kidding me|you gotta be kidding me)[.!?]*$"),
+        "Mazak kar raha hai kya, bc?",
+      ),
+      MapEntry(RegExp(r"^(what the hell|what the fuck)[.!?]*$"), "Yeh kya bakchodi hai?"),
+      MapEntry(RegExp(r"^(damn it|god damn it|shit)[.!?]*$"), "Shit yaar!"),
+      MapEntry(RegExp(r"^(fuck off|get the fuck out|piss off)[.!?]*$"), "Dafa ho ja, bc!"),
+    ];
+
+    for (final rule in rules) {
+      if (rule.key.hasMatch(normalized)) return rule.value;
+    }
+    return null;
+  }
+
+  // Applies dubbing-style rewrites after Hindi translation/romanization.
+  // Unknown dialogue remains unchanged rather than receiving invented slang.
   String _applyConversationalHinglish(String input) {
     final normalized = input
         .toLowerCase()
@@ -1602,6 +1644,26 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         .trim();
 
     final phraseRules = <MapEntry<RegExp, String>>[
+      MapEntry(
+        RegExp(r"^chup raho bakwas mat karo$"),
+        "Shut the fuck up yaar, bakchodi mat kar!",
+      ),
+      MapEntry(
+        RegExp(r"^tum bahut bade bewakoof ho$"),
+        "Chutiya hai kya tu, yaar?",
+      ),
+      MapEntry(
+        RegExp(r"^mujhe yeh sab bilkul pasand nahi aa raha$"),
+        "Yeh kya chutiyapa chal raha hai idhar?",
+      ),
+      MapEntry(
+        RegExp(r"^oh crap main (bilkul |poori tarah )?(barbaad|phans) ho gaya hoon$"),
+        "Fuck... ab toh buri tarah lag gaye mere.",
+      ),
+      MapEntry(
+        RegExp(r"^(tum|tu) (mazak|mazaak) kar rahe ho kya$"),
+        "Mazak kar raha hai kya, bc?",
+      ),
       MapEntry(
         RegExp(r"^mujhe tumha?ri baat samajh nahi aayi$"),
         "I don't understand tum kya keh rahe ho.",
@@ -1807,8 +1869,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         continue;
       }
       try {
-        final hindi = await _translateCue(translator, text);
-        _cacheHinglish(text, _toHinglish(hindi));
+        final adapted = _adaptEnglishDubbingDialogue(text);
+        if (adapted != null) {
+          _cacheHinglish(text, adapted);
+        } else {
+          final hindi = await _translateCue(translator, text);
+          _cacheHinglish(text, _toHinglish(hindi));
+        }
       } catch (error) {
         debugPrint('PLAYit Pro Hinglish prefetch failed: $error');
       } finally {
@@ -1836,7 +1903,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       if (_containsDevanagari(cleaned)) {
         converted = _toHinglish(cleaned);
       } else {
-        converted = _hinglishTranslationCache[cleaned] ?? '';
+        converted = _hinglishTranslationCache[cleaned] ??
+            _adaptEnglishDubbingDialogue(cleaned) ?? '';
+        if (converted.isNotEmpty) {
+          _cacheHinglish(cleaned, converted);
+        }
         if (converted.isEmpty) {
           // Do not leave the previous cue on screen while translating.
           if (mounted && _subtitleText.isNotEmpty) setState(() => _subtitleText = '');

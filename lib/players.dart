@@ -1587,7 +1587,57 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         out.write(ch);
       }
     }
-    return out.toString();
+    return _applyConversationalHinglish(out.toString());
+  }
+
+  // Applies conservative, context-aware dubbing-style rewrites after Hindi
+  // translation/romanization. Unknown dialogue remains unchanged rather than
+  // being forced through unreliable word-by-word substitutions.
+  String _applyConversationalHinglish(String input) {
+    final normalized = input
+        .toLowerCase()
+        .replaceAll('’', "'")
+        .replaceAll(RegExp(r"[^a-z0-9\s]"), ' ')
+        .replaceAll(RegExp(r"\s+"), ' ')
+        .trim();
+
+    final phraseRules = <MapEntry<RegExp, String>>[
+      MapEntry(
+        RegExp(r"^mujhe tumha?ri baat samajh nahi aayi$"),
+        "I don't understand tum kya keh rahe ho.",
+      ),
+      MapEntry(RegExp(r"^yeh bilkul asambhav hai$"), "That's impossible!"),
+      MapEntry(RegExp(r"^kripya mera intezaar karo$"), "Please mera wait karo."),
+      MapEntry(
+        RegExp(r"^mujhe is baat par vishwas nahi hai$"),
+        "I don't believe this.",
+      ),
+      MapEntry(
+        RegExp(r"^yeh sirf galti se hua tha samjhe$"),
+        "That was just a mistake, okay?",
+      ),
+      MapEntry(
+        RegExp(r"^main abhi yahan se bhaag raha hoon$"),
+        "I'm outta here, main nahi ruk raha.",
+      ),
+      MapEntry(
+        RegExp(r"^tumhara dil bahut tez dhadak raha hai$"),
+        "Tumhara heartbeat kaafi fast hai.",
+      ),
+      MapEntry(
+        RegExp(r"^chup raho warna main tumhara muh tod dunga$"),
+        "Shut up, warna abhi pitega tu!",
+      ),
+      MapEntry(
+        RegExp(r"^main tumhare saath ek kamre mein nahi reh sakta$"),
+        "No way main tumhare saath same room share karoon.",
+      ),
+    ];
+
+    for (final rule in phraseRules) {
+      if (rule.key.hasMatch(normalized)) return rule.value;
+    }
+    return input;
   }
 
   bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);

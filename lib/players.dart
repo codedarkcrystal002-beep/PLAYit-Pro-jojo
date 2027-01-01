@@ -1601,7 +1601,72 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         .replaceAll(RegExp(r"\s+"), ' ')
         .trim();
 
+    // Keep these as meaning-based dialogue patterns, not word substitutions.
+    // This lets common anime lines bypass ML Kit's overly formal Hindi output.
     final rules = <MapEntry<RegExp, String>>[
+      // User-approved simple, natural dub-style examples.
+      MapEntry(
+        RegExp(r"^well your tastes have always trended toward the eclectic$"),
+        "Tumhari choice hamesha se alag rahi hai.",
+      ),
+      MapEntry(
+        RegExp(r"^but it's practically like poison to us isn't it$"),
+        "Par humare liye toh yeh poison hai, right?",
+      ),
+      MapEntry(
+        RegExp(r"^it keeps those pesky fools outta my hair$"),
+        "Kam se kam woh annoying fools door rehte hain.",
+      ),
+      MapEntry(
+        RegExp(r"^(hey )?is something wrong$"),
+        "Kya hua, koi problem hai?",
+      ),
+      MapEntry(
+        RegExp(r"^(yeah|yes) it's his voice$"),
+        "Haan, yeh usi ki voice hai.",
+      ),
+      MapEntry(
+        RegExp(r"^(now )?i remember$"),
+        "Ab yaad aaya!",
+      ),
+      MapEntry(
+        RegExp(r"^when i was pulled out of that rock he was the guy$"),
+        "Jab rock se nikala gaya tha, he was the guy...",
+      ),
+      MapEntry(
+        RegExp(r"^they've increased their efforts to hunt down mononoke$"),
+        "Humans ne mononoke ka hunt aur fast kar diya hai.",
+      ),
+      MapEntry(
+        RegExp(r"^guess the mononoke got too cocky$"),
+        "Lagta hai mononoke zyada overconfident ho gaye the.",
+      ),
+      MapEntry(
+        RegExp(r"^and not only that they're also more organized now$"),
+        "Aur ab woh pehle se zyada organized hain.",
+      ),
+      MapEntry(
+        RegExp(r"^over the last several years (an )?undercover anti mononoke force$"),
+        "Pehle se ek secret anti-mononoke force ban rahi hai.",
+      ),
+      MapEntry(
+        RegExp(r"^those fools have been traveling in packs$"),
+        "Woh fools group mein ghoom rahe hain.",
+      ),
+      MapEntry(
+        RegExp(r"^the situation's deplorable$"),
+        "Scene kaafi bad ho chuka hai.",
+      ),
+      MapEntry(
+        RegExp(r"^i want you to join us$"),
+        "Humein tumhara support chahiye.",
+      ),
+      MapEntry(
+        RegExp(r"^flood the rivers set fire to the mountains$"),
+        "Rivers mein flood lao, mountains jala do!",
+      ),
+
+      // Uncensored, expressive lines requested earlier.
       MapEntry(
         RegExp(r"^(shut up|shut the hell up|shut the fuck up)( and )?(stop talking|don't talk|do not talk|quit talking)( (nonsense|bullshit))?$"),
         "Shut the fuck up yaar, bakchodi mat kar!",
@@ -1699,7 +1764,84 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     for (final rule in phraseRules) {
       if (rule.key.hasMatch(normalized)) return rule.value;
     }
-    return input;
+
+    // Keep translated dialogue simple and conversational. ML Kit often picks
+    // formal Hindi vocabulary; replace common words with everyday English.
+    var casual = input.replaceAll(
+      RegExp(r'\bshaamil hone\b', caseSensitive: false),
+      'join karne',
+    );
+    const vocabulary = <String, String>{
+      'chetaavanee': 'warning',
+      'chetavani': 'warning',
+      'adhik': 'more',
+      'sakriy': 'active',
+      'vyavasthit': 'organized',
+      'sangathit': 'organized',
+      'utpeedakon': 'oppressors',
+      'utpeedak': 'oppressor',
+      'manav': 'human',
+      'manushya': 'human',
+      'insaan': 'humans',
+      'shaamil': 'join',
+      'prayaas': 'effort',
+      'sahayata': 'help',
+      'samasya': 'problem',
+      'avashyak': 'necessary',
+      'asambhav': 'impossible',
+      'sambhav': 'possible',
+      'prateeksha': 'wait',
+      'intezaar': 'wait',
+      'vishwas': 'believe',
+      'krodh': 'anger',
+      'bhay': 'fear',
+      'shatru': 'enemy',
+      'mitra': 'friend',
+      'vichitra': 'weird',
+      'anokha': 'unique',
+      'anokhi': 'different',
+      'asahaj': 'awkward',
+      'pareshani': 'problem',
+      'mushkil': 'difficult',
+      'kathin': 'difficult',
+      'sangharsh': 'fight',
+      'talash': 'search',
+      'khoj': 'search',
+      'peecha': 'chase',
+      'rokna': 'stop',
+      'rok': 'stop',
+      'suraksha': 'safety',
+      'gupt': 'secret',
+      'rahasya': 'secret',
+      'dasta': 'group',
+      'samooh': 'group',
+      'vyakti': 'person',
+      'awaaz': 'voice',
+      'aavaaz': 'voice',
+      'pasand': 'choice',
+      'pasandida': 'favorite',
+      'haalat': 'situation',
+      'stithi': 'situation',
+      'behtar': 'better',
+    };
+    for (final entry in vocabulary.entries) {
+      casual = casual.replaceAll(
+        RegExp(r'\b' + RegExp.escape(entry.key) + r'\b', caseSensitive: false),
+        entry.value,
+      );
+    }
+
+    // Normalize common Hindi-model transliteration variants.
+    casual = casual
+        .replaceAll(RegExp(r'\bke lie\b', caseSensitive: false), 'ke liye')
+        .replaceAll(RegExp(r'\bpahale\b', caseSensitive: false), 'pehle')
+        .replaceAll(RegExp(r'\bgae\b', caseSensitive: false), 'gaye')
+        .replaceAll(RegExp(r'\baae\b', caseSensitive: false), 'aaye')
+        .replaceAll(RegExp(r'\byahaan\b', caseSensitive: false), 'yahan')
+        .replaceAll(RegExp(r'\bmen\b', caseSensitive: false), 'mein')
+        .replaceAll(RegExp(r'\bhe\b', caseSensitive: false), 'hi');
+
+    return casual;
   }
 
   bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);

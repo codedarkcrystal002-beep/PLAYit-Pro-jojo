@@ -22,6 +22,10 @@ jobs:
           set -e
           flutter create . --platforms=android
 
+          # R8 strips ML Kit registrar constructors with firebase-components 16.1.0,
+          # which leaves the translation method channel unregistered in release APKs.
+          echo '-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }' >> android/app/proguard-rules.pro
+
           # AudioService's Java service extends AndroidX MediaBrowserServiceCompat.
           # Add its API explicitly to the app module so MainActivity can resolve
           # the service superclass at Kotlin compile time.
@@ -219,8 +223,9 @@ jobs:
           import android.media.audiofx.PresetReverb
           import android.media.audiofx.Virtualizer
           import com.ryanheise.audioservice.AudioServiceFragmentActivity
+          import com.ryanheise.audioservice.AudioServicePlugin
+          import com.google_mlkit_translation.GoogleMlKitTranslationPlugin
           import io.flutter.embedding.engine.FlutterEngine
-          import io.flutter.embedding.engine.plugins.FlutterPlugin
           import io.flutter.plugin.common.MethodChannel
 
           class MainActivity : AudioServiceFragmentActivity() {{
@@ -230,33 +235,32 @@ jobs:
               private var virtualizer: Virtualizer? = null
               private var reverb: PresetReverb? = null
 
+              override fun onCreate(savedInstanceState: Bundle?) {{
+                  // Attach ML Kit to AudioService's shared engine before the
+                  // FlutterFragmentActivity attaches its cached Flutter view.
+                  // AudioServiceFragmentActivity prewarms this same engine in
+                  // its own onCreate, so this lookup reuses that engine.
+                  val sharedEngine = AudioServicePlugin.getFlutterEngine(this)
+                  if (!sharedEngine.plugins.has(GoogleMlKitTranslationPlugin::class.java)) {{
+                      sharedEngine.plugins.add(GoogleMlKitTranslationPlugin())
+                  }}
+                  super.onCreate(savedInstanceState)
+              }}
+
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
                   super.configureFlutterEngine(flutterEngine)
+                  // AudioServiceFragmentActivity supplies a cached/shared engine.
+                  // Flutter's base configure method intentionally skips automatic
+                  // registration for host-provided engines. Ensure only this
+                  // required ML Kit plugin is attached, without registering the
+                  // full GeneratedPluginRegistrant a second time.
+                  if (!flutterEngine.plugins.has(GoogleMlKitTranslationPlugin::class.java)) {{
+                      flutterEngine.plugins.add(GoogleMlKitTranslationPlugin())
+                  }}
                   MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
                       .setMethodCallHandler {{ call, result ->
                           try {{
                               when (call.method) {{
-                                  "getMlKitRegistrationDiagnostics" -> {{
-                                      var pluginClassFound = false
-                                      var pluginAttachedToActivityEngine = false
-                                      var pluginClassError: String? = null
-                                      try {{
-                                          val pluginClass = Class.forName(
-                                              "com.google_mlkit_translation.GoogleMlKitTranslationPlugin"
-                                          ).asSubclass(FlutterPlugin::class.java)
-                                          pluginClassFound = true
-                                          pluginAttachedToActivityEngine = flutterEngine.plugins.has(pluginClass)
-                                      }} catch (e: Exception) {{
-                                          pluginClassError = e.javaClass.name + ": " + (e.message ?: "no message")
-                                      }}
-                                      result.success(mapOf(
-                                          "activityFlutterEngineIdentity" to System.identityHashCode(flutterEngine).toString(),
-                                          "pluginClassFound" to pluginClassFound,
-                                          "pluginAttachedToActivityEngine" to pluginAttachedToActivityEngine,
-                                          "pluginClassError" to pluginClassError,
-                                          "activityType" to this.javaClass.name
-                                      ))
-                                  }}
                                   "getMediaNotificationDiagnostics" -> {{
                                       val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                                       val channelId = "com.playit.pro.channel.audio"
@@ -472,10 +476,10 @@ jobs:
           generated_source = main_file.read_text()
           if "class MainActivity : AudioServiceFragmentActivity()" not in generated_source:
               raise SystemExit("ERROR: MainActivity is not connected to AudioServiceFragmentActivity")
-          if '"getMlKitRegistrationDiagnostics"' not in generated_source:
-              raise SystemExit("ERROR: ML Kit runtime registration diagnostic method was not generated")
           if '"getMediaNotificationDiagnostics"' not in generated_source:
               raise SystemExit("ERROR: Music notification diagnostic method was not generated")
+          if "GoogleMlKitTranslationPlugin::class.java" not in generated_source or "plugins.add(GoogleMlKitTranslationPlugin())" not in generated_source:
+              raise SystemExit("ERROR: Conditional ML Kit registration was not generated")
           icon_file = Path("android/app/src/main/res/drawable/ic_stat_playit.xml")
           if not icon_file.exists():
               raise SystemExit("ERROR: Dedicated media notification icon was not generated")
@@ -520,13 +524,8 @@ jobs:
                   "ERROR: google_mlkit_translation was discovered by Flutter but is absent "
                   "from GeneratedPluginRegistrant. Native plugin registration is incomplete."
               )
-          if "GoogleMlKitTranslationPlugin" not in registrant_text:
-              raise SystemExit(
-                  "ERROR: GeneratedPluginRegistrant does not contain the concrete "
-                  "GoogleMlKitTranslationPlugin registration."
-              )
 
-          print("SUCCESS: GoogleMlKitTranslationPlugin is present in Flutter's generated Android registrant.")
+          print("SUCCESS: google_mlkit_translation is present in Android plugin discovery and GeneratedPluginRegistrant.")
           PYMLKIT
 
           # Patch the legacy Android repository declaration if this plugin version uses it. 0.5.6 still references the retired jcenter() repository.

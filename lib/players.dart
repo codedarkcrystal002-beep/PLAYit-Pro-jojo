@@ -1709,7 +1709,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     'serious': ['गंभीर'],
     'weird': ['अजीब', 'विचित्र'],
     'ridiculous': ['हास्यास्पद', 'बेतुका'],
-    'annoying': ['कष्टप्रद', 'परेशान करने वाला'],
     'hell': ['नरक'],
     'exit': ['निकास', 'बाहर निकलना'],
     'evacuate': ['खाली करना', 'निकासी करना'],

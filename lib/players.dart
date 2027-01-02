@@ -1800,6 +1800,19 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }
 
     final rules = <MapEntry<RegExp, String>>[
+      // Keep already-natural English dialogue unchanged; translate only lines
+      // where the short Hindi expression is more natural.
+      MapEntry(RegExp(r"^what happened$"), "Kya hua?"),
+      MapEntry(RegExp(r"^don't move$"), "Don't move!"),
+      MapEntry(
+        RegExp(r"^i know what you're thinking$"),
+        "I know what you're thinking.",
+      ),
+      MapEntry(
+        RegExp(r"^this is getting ridiculous$"),
+        "This is getting ridiculous.",
+      ),
+      MapEntry(RegExp(r"^are you serious$"), "Are you serious?"),
       // User-approved simple, natural dub-style examples.
       MapEntry(
         RegExp(r"^well your tastes have always trended toward the eclectic$"),

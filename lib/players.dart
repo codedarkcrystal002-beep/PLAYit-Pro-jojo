@@ -1543,66 +1543,268 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }
   }
 
-  String _toHinglish(String input) {
-    const consonants = <String, String>{
-      'क':'k','ख':'kh','ग':'g','घ':'gh','ङ':'ng','च':'ch','छ':'chh','ज':'j','झ':'jh','ञ':'ny',
-      'ट':'t','ठ':'th','ड':'d','ढ':'dh','ण':'n','त':'t','थ':'th','द':'d','ध':'dh','न':'n',
-      'प':'p','फ':'ph','ब':'b','भ':'bh','म':'m','य':'y','र':'r','ल':'l','व':'v','श':'sh','ष':'sh','स':'s','ह':'h',
-      'क़':'q','ख़':'kh','ग़':'g','ज़':'z','ड़':'r','ढ़':'rh','फ़':'f','ळ':'l'
-    };
-    const vowels = <String, String>{'अ':'a','आ':'aa','इ':'i','ई':'ee','उ':'u','ऊ':'oo','ऋ':'ri','ए':'e','ऐ':'ai','ओ':'o','औ':'au'};
-    const matras = <String, String>{'ा':'aa','ि':'i','ी':'ee','ु':'u','ू':'oo','ृ':'ri','े':'e','ै':'ai','ो':'o','ौ':'au'};
-    final runes = input.runes.toList();
-    final out = StringBuffer();
-    for (var i = 0; i < runes.length; i++) {
-      final ch = String.fromCharCode(runes[i]);
-      if (consonants.containsKey(ch)) {
-        var syllable = consonants[ch]! + 'a';
-        if (i + 1 < runes.length) {
-          final next = String.fromCharCode(runes[i + 1]);
-          if (matras.containsKey(next)) {
-            syllable = consonants[ch]! + matras[next]!;
-            i++;
-          } else if (next == '्') {
-            syllable = consonants[ch]!;
-            i++;
-          } else if (next.trim().isEmpty || RegExp(r'[,.!?।]').hasMatch(next)) {
-            syllable = consonants[ch]!;
-          }
-        } else {
-          syllable = consonants[ch]!;
+  // ---- Hindi -> Roman ------------------------------------------------------
+
+  // Words whose everyday spelling differs from a letter-by-letter reading.
+  static const Map<String, String> _romanWords = <String, String>{
+    'है':'hai', 'हैं':'hain', 'नहीं':'nahi', 'में':'mein', 'मैं':'main',
+    'यह':'yeh', 'ये':'ye', 'वह':'woh', 'वे':'woh', 'हूँ':'hoon', 'हूं':'hoon',
+    'हाँ':'haan', 'हां':'haan', 'क्यों':'kyun', 'आ':'aa', 'आप':'aap',
+    'वाला':'wala', 'वाली':'wali', 'वाले':'wale', 'वाह':'wah', 'वापस':'wapas',
+    'तुम्हारा':'tumhara', 'तुम्हारी':'tumhari', 'तुम्हारे':'tumhare',
+    'हमारा':'hamara', 'हमारी':'hamari', 'हमारे':'hamare',
+    'हमें':'humein', 'तुम्हें':'tumhe', 'उन्हें':'unhe', 'इन्हें':'inhe',
+    'मुझे':'mujhe', 'ज्यादा':'zyada', 'ज़्यादा':'zyada', 'बहुत':'bahut',
+    'गए':'gaye', 'गई':'gayi', 'आए':'aaye', 'आई':'aayi',
+    'लिए':'liye', 'दिए':'diye', 'किए':'kiye', 'चाहिए':'chahiye',
+    'कह':'keh', 'रह':'reh', 'रहना':'rehna', 'कहना':'kehna',
+    'यहाँ':'yahan', 'यहां':'yahan', 'वहाँ':'wahan', 'वहां':'wahan',
+    'कहाँ':'kahan', 'कहां':'kahan', 'शहर':'shehar', 'पहले':'pehle',
+    'पहला':'pehla', 'पहली':'pehli', 'बकवास':'bakwas', 'विश्वास':'vishwas',
+    'दोस्तों':'doston', 'लोगों':'logon', 'डॉक्टर':'doctor',
+    'हम':'hum', 'हमने':'humne', 'हमको':'humko', 'हमसे':'humse',
+  };
+
+  static const Map<String, String> _romanConsonants = <String, String>{
+    'क':'k','ख':'kh','ग':'g','घ':'gh','ङ':'n','च':'ch','छ':'chh','ज':'j','झ':'jh','ञ':'n',
+    'ट':'t','ठ':'th','ड':'d','ढ':'dh','ण':'n','त':'t','थ':'th','द':'d','ध':'dh','न':'n',
+    'प':'p','फ':'ph','ब':'b','भ':'bh','म':'m','य':'y','र':'r','ल':'l','व':'v','श':'sh',
+    'ष':'sh','स':'s','ह':'h','ळ':'l',
+  };
+  // Consonants followed by a nukta (dot below).
+  static const Map<String, String> _romanNukta = <String, String>{
+    'क':'q','ख':'kh','ग':'g','ज':'z','ड':'d','ढ':'dh','फ':'f',
+  };
+  static const Map<String, String> _romanVowels = <String, String>{
+    'अ':'a','आ':'aa','इ':'i','ई':'ii','उ':'u','ऊ':'uu','ऋ':'ri','ए':'e','ऐ':'ai',
+    'ओ':'o','औ':'au','ऑ':'o','ऍ':'e',
+  };
+  static const Map<String, String> _romanMatras = <String, String>{
+    'ा':'aa','ि':'i','ी':'ii','ु':'u','ू':'uu','ृ':'ri','े':'e','ै':'ai',
+    'ो':'o','ौ':'au','ॉ':'o','ॅ':'e',
+  };
+
+  String _romanizeHindiWord(String word) {
+    final exception = _romanWords[word];
+    if (exception != null) return exception;
+
+    // Each unit is one syllable: consonant, vowel and optional nasal/h ending.
+    // 'A' marks the unwritten vowel, which Hindi often leaves unpronounced.
+    final consonants = <String>[];
+    final vowels = <String>[];
+    final endings = <String>[];
+    void add(String consonant, String vowel) {
+      consonants.add(consonant);
+      vowels.add(vowel);
+      endings.add('');
+    }
+
+    for (var i = 0; i < word.length; i++) {
+      final ch = word[i];
+      var consonant = _romanConsonants[ch];
+      if (consonant != null) {
+        if (i + 1 < word.length && word[i + 1] == '़') {
+          consonant = _romanNukta[ch] ?? consonant;
+          i++;
         }
-        out.write(syllable);
-      } else if (vowels.containsKey(ch)) {
-        out.write(vowels[ch]);
-      } else if (ch == 'ं' || ch == 'ँ') {
-        out.write('n');
-      } else if (ch == 'ः') {
-        out.write('h');
-      } else if (ch == '़' || ch == '्') {
-        // Nukta is already reflected in the consonant map; virama is consumed above.
-      } else if (ch == '।') {
-        out.write('.');
-      } else {
-        out.write(ch);
+        var vowel = 'A';
+        if (i + 1 < word.length) {
+          final matra = _romanMatras[word[i + 1]];
+          if (matra != null) {
+            vowel = matra;
+            i++;
+          } else if (word[i + 1] == '्') {
+            vowel = '';
+            i++;
+          }
+        }
+        add(consonant, vowel);
+      } else if (_romanVowels.containsKey(ch)) {
+        add('', _romanVowels[ch]!);
+      } else if ((ch == 'ं' || ch == 'ँ') && endings.isNotEmpty) {
+        final next = i + 1 < word.length ? word[i + 1] : '';
+        endings[endings.length - 1] =
+            next.isNotEmpty && 'पफबभम'.contains(next) ? 'm' : 'n';
+      } else if (ch == 'ः' && endings.isNotEmpty) {
+        endings[endings.length - 1] = 'h';
+      } else if (ch.codeUnitAt(0) >= 0x0966 && ch.codeUnitAt(0) <= 0x096F) {
+        add('${ch.codeUnitAt(0) - 0x0966}', '');
       }
     }
-    return _applyConversationalHinglish(out.toString());
+
+    // Drop silent vowels: "करना" is "karna", not "karana".
+    final last = vowels.length - 1;
+    if (last > 0 && vowels[last] == 'A' && endings[last].isEmpty) vowels[last] = '';
+    for (var i = last - 1; i > 0; i--) {
+      if (vowels[i] == 'A' &&
+          endings[i].isEmpty &&
+          consonants[i].isNotEmpty &&
+          vowels[i - 1].isNotEmpty &&
+          endings[i - 1].isEmpty &&
+          consonants[i + 1].isNotEmpty &&
+          vowels[i + 1].isNotEmpty) {
+        vowels[i] = '';
+      }
+    }
+
+    final out = StringBuffer();
+    for (var i = 0; i < vowels.length; i++) {
+      var vowel = vowels[i];
+      final wordEnd = i == last && endings[i].isEmpty;
+      if (vowel == 'A') vowel = 'a';
+      // "wala", "sawaal": Hinglish writes this sound with a w.
+      final consonant =
+          consonants[i] == 'v' && vowels[i] == 'aa' ? 'w' : consonants[i];
+      if (vowel == 'aa' && wordEnd && (last > 0 || consonants[i].isNotEmpty)) vowel = 'a';
+      if (vowel == 'ii') vowel = wordEnd ? 'i' : 'ee';
+      if (vowel == 'uu') vowel = wordEnd ? 'u' : 'oo';
+      out
+        ..write(consonant)
+        ..write(vowel)
+        ..write(endings[i]);
+    }
+    return out.toString();
   }
 
-  // Adapt common English subtitle euphemisms directly, before ML Kit can
-  // flatten their tone into formal Hindi. Rules are whole-dialogue patterns
-  // so profanity is not injected into unrelated sentences.
-  String? _adaptEnglishDubbingDialogue(String input) {
-    final normalized = input
-        .toLowerCase()
-        .replaceAll('’', "'")
-        .replaceAll(RegExp(r"[^a-z0-9\s']"), ' ')
-        .replaceAll(RegExp(r"\s+"), ' ')
-        .trim();
+  // ---- Formal Hindi -> conversational Hinglish -----------------------------
 
-    // Keep these as meaning-based dialogue patterns, not word substitutions.
-    // This lets common anime lines bypass ML Kit's overly formal Hindi output.
+  // Applied to the Devanagari text, before romanization, so that matching does
+  // not depend on spelling. Longer phrases come first. The substitutes keep the
+  // grammatical gender of the word they replace wherever possible.
+  static const Map<String, String> _casualHindi = <String, String>{
+    'कृपया प्रतीक्षा करें':'please wait करो',
+    'क्षमा कीजिए':'sorry', 'क्षमा करें':'sorry', 'माफ़ कीजिए':'sorry', 'माफ कीजिए':'sorry',
+    'वास्तव में':'actually', 'इस प्रकार':'ऐसे', 'किस प्रकार':'कैसे',
+    'के अतिरिक्त':'के अलावा', 'शामिल होने':'join करने', 'शामिल हो जाओ':'join करो',
+    'किन्तु':'लेकिन', 'किंतु':'लेकिन', 'परन्तु':'लेकिन', 'परंतु':'लेकिन',
+    'यदि':'अगर', 'अत्यधिक':'बहुत ज़्यादा', 'अधिक':'ज़्यादा', 'केवल':'सिर्फ',
+    'कृपया':'please', 'धन्यवाद':'thanks', 'अवश्य':'ज़रूर', 'शीघ्र':'जल्दी',
+    'प्रारंभ':'शुरू', 'आरंभ':'शुरू', 'समाप्त':'खत्म', 'पर्याप्त':'काफ़ी',
+    'आवश्यकता':'ज़रूरत', 'आवश्यक':'ज़रूरी', 'सहायता':'help', 'समस्या':'problem',
+    'प्रयास':'effort', 'समय':'time', 'प्रतीक्षा':'wait', 'चेतावनी':'warning', 'सक्रिय':'active',
+    'संगठित':'organized', 'व्यवस्थित':'organized', 'शत्रु':'enemy', 'मित्र':'friend',
+    'क्रोधित':'गुस्सा', 'क्रोध':'गुस्सा', 'भयभीत':'डरा हुआ', 'भय':'डर',
+    'विचित्र':'अजीब', 'कठिन':'मुश्किल', 'स्थिति':'situation', 'शक्तिशाली':'powerful',
+    'शक्ति':'power', 'मृत्यु':'मौत', 'सुरक्षा':'safety', 'रहस्य':'secret',
+    'गुप्त':'secret', 'समूह':'group', 'महत्वपूर्ण':'important', 'निर्णय':'decision',
+    'अनुमति':'permission', 'प्रश्न':'सवाल', 'असंभव':'impossible', 'संभव':'possible',
+  };
+
+  // Formal "aap" to familiar "tum". Handle inflected pronouns as well as
+  // the standalone form, and adjust agreement when any aap-form is the subject.
+  static const Map<String, String> _casualYou = <String, String>{
+    'आपका':'तुम्हारा', 'आपकी':'तुम्हारी', 'आपके':'तुम्हारे', 'आपको':'तुम्हें',
+    'आपसे':'तुमसे', 'आपने':'तुमने', 'आपमें':'तुममें', 'आपपर':'तुमपर',
+    'आप':'तुम',
+    'कीजिए':'करो', 'कीजिये':'करो', 'दीजिए':'दो', 'दीजिये':'दो',
+    'लीजिए':'लो', 'लीजिये':'लो', 'आइए':'आओ', 'आइये':'आओ', 'जाइए':'जाओ',
+    'जाइये':'जाओ', 'रुकिए':'रुको', 'रुकिये':'रुको', 'देखिए':'देखो',
+    'देखिये':'देखो', 'सुनिए':'सुनो', 'सुनिये':'सुनो', 'बताइए':'बताओ',
+    'बताइये':'बताओ', 'रहिए':'रहो', 'रहिये':'रहो', 'चलिए':'चलो',
+    'बैठिए':'बैठो', 'बैठिये':'बैठो',
+  };
+
+  String _replaceHindi(String input, Map<String, String> table) {
+    var out = input;
+    for (final entry in table.entries) {
+      if (!out.contains(entry.key)) continue;
+      out = out.replaceAll(
+        RegExp('(?<![\\u0900-\\u0963])${RegExp.escape(entry.key)}(?![\\u0900-\\u0963])'),
+        entry.value,
+      );
+    }
+    return out;
+  }
+
+  String _useCasualYou(String input) {
+    return input.splitMapJoin(
+      RegExp(r'[,.?!;।\n]| कि | लेकिन '),
+      onNonMatch: (clause) {
+        final hasAapSubject = RegExp(
+          r'(?<![\u0900-\u0963])आप(?![\u0900-\u0963])',
+        ).hasMatch(clause);
+        final otherSubject = RegExp(
+          r'(?<![\u0900-\u0963])(?:मैं|हम|वे|वो|ये|लोग)(?![\u0900-\u0963])',
+        ).hasMatch(clause);
+        var out = clause;
+        if (hasAapSubject && !otherSubject) {
+          out = out
+              .replaceAll(RegExp('(?<![\\u0900-\\u0963])हैं(?![\\u0900-\\u0963])'), 'हो')
+              .replaceAll(RegExp('ेंगे(?![\\u0900-\\u0963])'), 'ोगे')
+              .replaceAll(RegExp('ेंगी(?![\\u0900-\\u0963])'), 'ोगी');
+        }
+        return _replaceHindi(out, _casualYou);
+      },
+    );
+  }
+
+  // [source] is the English line, when there is one. It decides whether the
+  // speaker is being respectful, in which case "aap" is kept.
+  String _toHinglish(String input, {String source = ''}) {
+    // Some keyboards and models emit nukta letters as single code points.
+    const composed = <String, String>{
+      '\u0958':'क़', '\u0959':'ख़', '\u095A':'ग़', '\u095B':'ज़',
+      '\u095C':'ड़', '\u095D':'ढ़', '\u095E':'फ़',
+    };
+    var text = input;
+    composed.forEach((from, to) => text = text.replaceAll(from, to));
+
+    // Keep formal address only when an honorific is being used as direct
+    // address ("Sir, ..." / "..., ma'am"), not merely mentioned in a sentence.
+    final respectful = RegExp(
+      r"^\s*(?:sir|ma'?am|madam|master|lord|lady|sensei|your\s+(?:majesty|highness|honou?r))\b\s*[,!:]|[,!]\s*(?:sir|ma'?am|madam|master|lord|lady|sensei)\b|-[a-z]+(?:sama|san|dono)\b",
+      caseSensitive: false,
+    ).hasMatch(source.trim());
+    if (source.isNotEmpty && !respectful) text = _useCasualYou(text);
+    text = _replaceHindi(text, _casualHindi);
+
+    final roman = text
+        .replaceAllMapped(
+          RegExp('[\u0900-\u0963\u0966-\u097F]+'),
+          (match) => _romanizeHindiWord(match[0]!),
+        )
+        .replaceAll('।', '.')
+        .trim();
+    if (roman.isEmpty) return roman;
+    final result = _applyConversationalHinglish(roman);
+    return result.isEmpty ? result : result[0].toUpperCase() + result.substring(1);
+  }
+
+  // ---- English side --------------------------------------------------------
+
+  String _normalizeDialogue(String input) => input
+      .toLowerCase()
+      .replaceAll('’', "'")
+      .replaceAll(RegExp(r"[^a-z0-9\s']"), ' ')
+      .replaceAll(RegExp(r"\s+"), ' ')
+      .trim();
+
+  // Adapt common English subtitle lines directly, before ML Kit can flatten
+  // their tone into formal Hindi. Rules match the whole line only, and a line
+  // gets profanity only when the English already has it.
+  String? _adaptEnglishDubbingDialogue(String input) {
+    final normalized = _normalizeDialogue(input);
+    final question = input.trim().endsWith('?');
+
+    // Short reactions, where ML Kit has no context and tends to sound stiff.
+    const reactions = <String, String>{
+      'what': 'Kya?', 'why': 'Kyun?', 'how': 'Kaise?', 'who': 'Kaun?',
+      'wait': 'Ruko!', 'hey wait': 'Oye, ruko!', 'stop': 'Ruk jao!',
+      'stop it': 'Bas karo!', 'run': 'Bhaago!', "let's go": 'Chalo!',
+      'come on': 'Chalo na!', 'i see': 'Accha...', 'really': 'Sach mein?',
+      'seriously': 'Seriously?', 'no way': 'No way!', 'watch out': 'Bach ke!',
+      'look out': 'Bach ke!', 'of course': 'Haan, bilkul.', 'i know': 'Pata hai.',
+      "i don't know": 'Pata nahi.', 'never mind': 'Chhodo, jaane do.',
+      'thank you': 'Thank you.', 'thanks': 'Thanks.', "i'm sorry": 'Sorry.',
+      'bring it on': 'Aa ja, dekhte hain!', 'leave it to me': 'Mujh pe chhod do.',
+      'damn it': 'Oh no yaar!', 'shut up': 'Chup kar!',
+    };
+    final reaction = reactions[normalized];
+    if (reaction != null) {
+      // "Run?" or "Really." should not be forced into a command or question.
+      if (!question || reaction.endsWith('?')) return reaction;
+    }
+
     final rules = <MapEntry<RegExp, String>>[
       // User-approved simple, natural dub-style examples.
       MapEntry(
@@ -1617,18 +1819,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         RegExp(r"^it keeps those pesky fools outta my hair$"),
         "Kam se kam woh annoying fools door rehte hain.",
       ),
-      MapEntry(
-        RegExp(r"^(hey )?is something wrong$"),
-        "Kya hua, koi problem hai?",
-      ),
-      MapEntry(
-        RegExp(r"^(yeah|yes) it's his voice$"),
-        "Haan, yeh usi ki voice hai.",
-      ),
-      MapEntry(
-        RegExp(r"^(now )?i remember$"),
-        "Ab yaad aaya!",
-      ),
+      MapEntry(RegExp(r"^(hey )?is something wrong$"), "Kya hua, koi problem hai?"),
+      MapEntry(RegExp(r"^(yeah|yes) it's his voice$"), "Haan, yeh usi ki voice hai."),
+      MapEntry(RegExp(r"^(now )?i remember$"), "Ab yaad aaya!"),
       MapEntry(
         RegExp(r"^when i was pulled out of that rock he was the guy$"),
         "Jab rock se nikala gaya tha, he was the guy...",
@@ -1653,43 +1846,50 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         RegExp(r"^those fools have been traveling in packs$"),
         "Woh fools group mein ghoom rahe hain.",
       ),
-      MapEntry(
-        RegExp(r"^the situation's deplorable$"),
-        "Scene kaafi bad ho chuka hai.",
-      ),
-      MapEntry(
-        RegExp(r"^i want you to join us$"),
-        "Humein tumhara support chahiye.",
-      ),
+      MapEntry(RegExp(r"^the situation's deplorable$"), "Scene kaafi bad ho chuka hai."),
+      MapEntry(RegExp(r"^i want you to join us$"), "Humein tumhara support chahiye."),
       MapEntry(
         RegExp(r"^flood the rivers set fire to the mountains$"),
         "Rivers mein flood lao, mountains jala do!",
       ),
 
-      // Uncensored, expressive lines requested earlier.
+      // Expressive lines. Strong language only where the English is strong.
       MapEntry(
-        RegExp(r"^(shut up|shut the hell up|shut the fuck up)( and )?(stop talking|don't talk|do not talk|quit talking)( (nonsense|bullshit))?$"),
+        RegExp(r"^(shut the fuck up)( and )?(stop talking|don't talk|do not talk|quit talking)?( (nonsense|bullshit))?$"),
         "Shut the fuck up yaar, bakchodi mat kar!",
       ),
       MapEntry(
-        RegExp(r"^(you're|you are) (such a |a )?(stupid idiot|complete idiot|fucking idiot|moron|fool|idiot)[.! ]*$"),
-        "Chutiya hai kya tu, yaar?",
+        RegExp(r"^(shut up|shut the hell up)( and )?(stop talking|don't talk|do not talk|quit talking)( nonsense)?$"),
+        "Chup kar yaar, faaltu baat mat kar!",
+      ),
+      MapEntry(RegExp(r"^(you're|you are) (such a |a )?fucking idiot$"), "Chutiya hai kya tu, yaar?"),
+      MapEntry(
+        RegExp(r"^(you're|you are) (such a |a )?(stupid idiot|complete idiot|moron|fool|idiot)$"),
+        "Pagal hai kya tu?",
       ),
       MapEntry(
-        RegExp(r"^(i hate this|i can't stand this|i cannot stand this|i don't like any of this|i do not like any of this|what the hell is this|what the fuck is this|what the hell is going on|what the fuck is going on|what is this bullshit)$"),
+        RegExp(r"^(i hate this|i can't stand this|i cannot stand this|i don't like any of this|i do not like any of this)$"),
+        "Mujhe yeh sab bilkul pasand nahi.",
+      ),
+      MapEntry(RegExp(r"^(what the hell is this|what the hell is going on)$"), "Yeh kya ho raha hai?"),
+      MapEntry(
+        RegExp(r"^(what the fuck is this|what the fuck is going on|what is this bullshit)$"),
         "Yeh kya chutiyapa chal raha hai idhar?",
       ),
+      MapEntry(RegExp(r"^oh shit (i'm|i am) (completely |totally |so )?(screwed|done for|in deep trouble)$"),
+        "Shit... ab toh buri tarah lag gaye mere."),
+      MapEntry(RegExp(r"^(oh crap|damn) (i'm|i am) (completely |totally |so )?(screwed|done for|in deep trouble)$"),
+        "Oh no... ab toh buri tarah phans gaya main."),
       MapEntry(
-        RegExp(r"^(oh crap|oh shit|damn),? (i'm|i am) (completely |totally |so )?(screwed|done for|in deep trouble)[.!]*$"),
-        "Fuck... ab toh buri tarah lag gaye mere.",
+        RegExp(r"^(you've got to be kidding me|you have got to be kidding me|are you kidding me|you gotta be kidding me)$"),
+        "Mazak kar rahe ho kya?",
       ),
-      MapEntry(
-        RegExp(r"^(you've got to be kidding me|you have got to be kidding me|are you kidding me|you gotta be kidding me)[.!?]*$"),
-        "Mazak kar raha hai kya, bc?",
-      ),
-      MapEntry(RegExp(r"^(what the hell|what the fuck)[.!?]*$"), "Yeh kya bakchodi hai?"),
-      MapEntry(RegExp(r"^(damn it|god damn it|shit)[.!?]*$"), "Shit yaar!"),
-      MapEntry(RegExp(r"^(fuck off|get the fuck out|piss off)[.!?]*$"), "Dafa ho ja, bc!"),
+      MapEntry(RegExp(r"^what the hell$"), "Yeh kya ho raha hai?"),
+      MapEntry(RegExp(r"^what the fuck$"), "Yeh kya bakchodi hai?"),
+      MapEntry(RegExp(r"^god damn it$"), "Dhat teri!"),
+      MapEntry(RegExp(r"^shit$"), "Shit yaar!"),
+      MapEntry(RegExp(r"^(fuck off|get the fuck out)$"), "Dafa ho ja!"),
+      MapEntry(RegExp(r"^piss off$"), "Dafa ho ja!"),
     ];
 
     for (final rule in rules) {
@@ -1698,8 +1898,95 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     return null;
   }
 
-  // Applies dubbing-style rewrites after Hindi translation/romanization.
-  // Unknown dialogue remains unchanged rather than receiving invented slang.
+  // Expand common contractions and unambiguous slang before ML Kit. Avoid
+  // context-sensitive forms such as "ain't", "ya", and idioms whose meaning
+  // changes with context; ML Kit should translate those in their full sentence.
+  String _prepareEnglishForMlKit(String input) {
+    const plain = <String, String>{
+      r"you've gotta": 'you have to', r"i've gotta": 'i have to',
+      r"we've gotta": 'we have to', r"gotta": 'have to',
+      r"gonna": 'going to', r"wanna": 'want to', r"outta": 'out of',
+      r"kinda": 'kind of', r"sorta": 'sort of', r"lemme": 'let me',
+      r"gimme": 'give me', r"dunno": "do not know", r"c'mon": 'come on',
+      r"y'all": 'you all',
+    };
+    var text = input.replaceAll('’', "'").replaceAll(RegExp(r"'em\b"), 'them');
+    for (final entry in plain.entries) {
+      text = text.replaceAllMapped(
+        RegExp("(?<![A-Za-z'])${RegExp.escape(entry.key)}(?![A-Za-z'])", caseSensitive: false),
+        (match) {
+          final found = match[0]!;
+          final startsUpper = found[0] != found[0].toLowerCase();
+          final value = entry.value;
+          return startsUpper ? value[0].toUpperCase() + value.substring(1) : value;
+        },
+      );
+    }
+    return text;
+  }
+
+  // ML Kit can transliterate proper names. Restore source spellings, including
+  // names at sentence start and hyphenated names, after Hinglish conversion.
+  String _restoreEnglishTerms(String hinglish, String source) {
+    String key(String word) => word
+        .toLowerCase()
+        .replaceAll('ee', 'i')
+        .replaceAll('oo', 'u')
+        .replaceAll('w', 'v')
+        .replaceAllMapped(RegExp(r'([a-z])\1'), (m) => m[1]!);
+
+    const animeTerms = <String>{
+      'mononoke', 'chakra', 'jutsu', 'senpai', 'sensei', 'shinigami', 'hokage',
+      'bankai', 'nakama', 'shinobi', 'yokai', 'kaiju',
+    };
+    const nonNames = <String>{
+      'I', "I'm", "I'll", "I've", "I'd", 'The', 'A', 'An', 'This', 'That',
+      'These', 'Those', 'He', 'She', 'It', 'We', 'They', 'You', 'Yes', 'No',
+      'Well', 'But', 'And', 'So', 'Then', 'Now', 'When', 'What', 'Why', 'How',
+      'Who', 'Where', 'There', 'Here', 'Please', 'Okay', 'Oh', 'Hey', 'Yeah',
+    };
+
+    final terms = <String, String>{};
+    for (final match in RegExp(r"[A-Za-z][A-Za-z']*(?:-[A-Za-z][A-Za-z']*)*").allMatches(source)) {
+      final word = match[0]!.replaceAll(RegExp(r"'s$", caseSensitive: false), '');
+      if (word.length < 3 || nonNames.contains(word)) continue;
+      final lower = word.toLowerCase();
+      final looksLikeName = word[0] != word[0].toLowerCase() &&
+          !nonNames.contains(word);
+      if (looksLikeName || animeTerms.contains(lower)) {
+        terms[key(word)] = word;
+      }
+    }
+    if (terms.isEmpty) return hinglish;
+    return hinglish.replaceAllMapped(
+      RegExp(r"[A-Za-z]+(?:-[A-Za-z]+)*"),
+      (match) => terms[key(match[0]!)] ?? match[0]!,
+    );
+  }
+
+  Future<String> _translateEnglishCue(
+      OnDeviceTranslator translator, String text) async {
+    // A cue starting each line with a dash has two speakers. Otherwise a line
+    // break is only wrapping, and ML Kit does better with the whole sentence.
+    final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final dialogue = lines.length > 1 && lines.every((l) => l.startsWith('-'));
+    final parts = dialogue
+        ? lines.map((l) => l.substring(1).trim()).toList()
+        : <String>[lines.join(' ')];
+
+    final results = <String>[];
+    for (final part in parts) {
+      var converted = _adaptEnglishDubbingDialogue(part);
+      if (converted == null) {
+        final hindi = await _translateCue(translator, _prepareEnglishForMlKit(part));
+        converted = _restoreEnglishTerms(_toHinglish(hindi, source: part), part);
+      }
+      results.add(dialogue ? '- $converted' : converted);
+    }
+    return results.join('\n');
+  }
+
+  // Whole-line fixes for translated or Hindi-subtitle lines.
   String _applyConversationalHinglish(String input) {
     final normalized = input
         .toLowerCase()
@@ -1709,139 +1996,25 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         .trim();
 
     final phraseRules = <MapEntry<RegExp, String>>[
-      MapEntry(
-        RegExp(r"^chup raho bakwas mat karo$"),
-        "Shut the fuck up yaar, bakchodi mat kar!",
-      ),
-      MapEntry(
-        RegExp(r"^tum bahut bade bewakoof ho$"),
-        "Chutiya hai kya tu, yaar?",
-      ),
-      MapEntry(
-        RegExp(r"^mujhe yeh sab bilkul pasand nahi aa raha$"),
-        "Yeh kya chutiyapa chal raha hai idhar?",
-      ),
-      MapEntry(
-        RegExp(r"^oh crap main (bilkul |poori tarah )?(barbaad|phans) ho gaya hoon$"),
-        "Fuck... ab toh buri tarah lag gaye mere.",
-      ),
-      MapEntry(
-        RegExp(r"^(tum|tu) (mazak|mazaak) kar rahe ho kya$"),
-        "Mazak kar raha hai kya, bc?",
-      ),
+      MapEntry(RegExp(r"^chup raho bakwas mat karo$"), "Chup raho, faaltu baat mat karo!"),
+      MapEntry(RegExp(r"^tum bahut bade bevkoof ho$"), "Pagal ho kya tum?"),
       MapEntry(
         RegExp(r"^mujhe tumha?ri baat samajh nahi aayi$"),
-        "I don't understand tum kya keh rahe ho.",
+        "Samajh nahi aaya tum kya keh rahe ho.",
       ),
-      MapEntry(RegExp(r"^yeh bilkul asambhav hai$"), "That's impossible!"),
-      MapEntry(RegExp(r"^kripya mera intezaar karo$"), "Please mera wait karo."),
+      MapEntry(RegExp(r"^yeh bilkul impossible hai$"), "That's impossible!"),
+      MapEntry(RegExp(r"^please mera wait karo$"), "Please mera wait karo."),
+      MapEntry(RegExp(r"^yeh sirf galti se hua tha samjhe$"), "Bas galti se hua tha, okay?"),
       MapEntry(
-        RegExp(r"^mujhe is baat par vishwas nahi hai$"),
-        "I don't believe this.",
-      ),
-      MapEntry(
-        RegExp(r"^yeh sirf galti se hua tha samjhe$"),
-        "That was just a mistake, okay?",
-      ),
-      MapEntry(
-        RegExp(r"^main abhi yahan se bhaag raha hoon$"),
-        "I'm outta here, main nahi ruk raha.",
-      ),
-      MapEntry(
-        RegExp(r"^tumhara dil bahut tez dhadak raha hai$"),
-        "Tumhara heartbeat kaafi fast hai.",
-      ),
-      MapEntry(
-        RegExp(r"^chup raho warna main tumhara muh tod dunga$"),
-        "Shut up, warna abhi pitega tu!",
-      ),
-      MapEntry(
-        RegExp(r"^main tumhare saath ek kamre mein nahi reh sakta$"),
-        "No way main tumhare saath same room share karoon.",
+        RegExp(r"^chup raho (v|w)arna main tumhara munh tod d(u|oo)nga$"),
+        "Chup kar, warna abhi pitega tu!",
       ),
     ];
 
     for (final rule in phraseRules) {
       if (rule.key.hasMatch(normalized)) return rule.value;
     }
-
-    // Keep translated dialogue simple and conversational. ML Kit often picks
-    // formal Hindi vocabulary; replace common words with everyday English.
-    var casual = input.replaceAll(
-      RegExp(r'\bshaamil hone\b', caseSensitive: false),
-      'join karne',
-    );
-    const vocabulary = <String, String>{
-      'chetaavanee': 'warning',
-      'chetavani': 'warning',
-      'adhik': 'more',
-      'sakriy': 'active',
-      'vyavasthit': 'organized',
-      'sangathit': 'organized',
-      'utpeedakon': 'oppressors',
-      'utpeedak': 'oppressor',
-      'manav': 'human',
-      'manushya': 'human',
-      'insaan': 'humans',
-      'shaamil': 'join',
-      'prayaas': 'effort',
-      'sahayata': 'help',
-      'samasya': 'problem',
-      'avashyak': 'necessary',
-      'asambhav': 'impossible',
-      'sambhav': 'possible',
-      'prateeksha': 'wait',
-      'intezaar': 'wait',
-      'vishwas': 'believe',
-      'krodh': 'anger',
-      'bhay': 'fear',
-      'shatru': 'enemy',
-      'mitra': 'friend',
-      'vichitra': 'weird',
-      'anokha': 'unique',
-      'anokhi': 'different',
-      'asahaj': 'awkward',
-      'pareshani': 'problem',
-      'mushkil': 'difficult',
-      'kathin': 'difficult',
-      'sangharsh': 'fight',
-      'talash': 'search',
-      'khoj': 'search',
-      'peecha': 'chase',
-      'rokna': 'stop',
-      'rok': 'stop',
-      'suraksha': 'safety',
-      'gupt': 'secret',
-      'rahasya': 'secret',
-      'dasta': 'group',
-      'samooh': 'group',
-      'vyakti': 'person',
-      'awaaz': 'voice',
-      'aavaaz': 'voice',
-      'pasand': 'choice',
-      'pasandida': 'favorite',
-      'haalat': 'situation',
-      'stithi': 'situation',
-      'behtar': 'better',
-    };
-    for (final entry in vocabulary.entries) {
-      casual = casual.replaceAll(
-        RegExp(r'\b' + RegExp.escape(entry.key) + r'\b', caseSensitive: false),
-        entry.value,
-      );
-    }
-
-    // Normalize common Hindi-model transliteration variants.
-    casual = casual
-        .replaceAll(RegExp(r'\bke lie\b', caseSensitive: false), 'ke liye')
-        .replaceAll(RegExp(r'\bpahale\b', caseSensitive: false), 'pehle')
-        .replaceAll(RegExp(r'\bgae\b', caseSensitive: false), 'gaye')
-        .replaceAll(RegExp(r'\baae\b', caseSensitive: false), 'aaye')
-        .replaceAll(RegExp(r'\byahaan\b', caseSensitive: false), 'yahan')
-        .replaceAll(RegExp(r'\bmen\b', caseSensitive: false), 'mein')
-        .replaceAll(RegExp(r'\bhe\b', caseSensitive: false), 'hi');
-
-    return casual;
+    return input;
   }
 
   bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);
@@ -2011,13 +2184,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         continue;
       }
       try {
-        final adapted = _adaptEnglishDubbingDialogue(text);
-        if (adapted != null) {
-          _cacheHinglish(text, adapted);
-        } else {
-          final hindi = await _translateCue(translator, text);
-          _cacheHinglish(text, _toHinglish(hindi));
-        }
+        _cacheHinglish(text, await _translateEnglishCue(translator, text));
       } catch (error) {
         debugPrint('PLAYit Pro Hinglish prefetch failed: $error');
       } finally {
@@ -2058,9 +2225,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
           if (_hinglishFirstTranslationPending) {
             _showToast('Downloading translation models if needed…', duration: null);
           }
-          final hindi = await _translateCue(_hinglishTranslator!, cleaned);
+          converted = await _translateEnglishCue(_hinglishTranslator!, cleaned);
           _hinglishFirstTranslationPending = false;
-          converted = _toHinglish(hindi);
           _cacheHinglish(cleaned, converted);
         }
       }

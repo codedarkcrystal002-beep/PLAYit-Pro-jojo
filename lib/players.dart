@@ -1813,6 +1813,45 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         "This is getting ridiculous.",
       ),
       MapEntry(RegExp(r"^are you serious$"), "Are you serious?"),
+      // Preserve these natural English lines as explicitly requested.
+      MapEntry(
+        RegExp(r"^what are you doing here$"),
+        "What are you doing here?",
+      ),
+      MapEntry(
+        RegExp(r"^i don't believe this$"),
+        "I don't believe this.",
+      ),
+      // Concise anime-dub style: preserve the intent without formal or padded Hindi.
+      MapEntry(
+        RegExp(r"^(i am only the one who saved your damn life remember|i'm only the one who saved your damn life remember)$"),
+        "Yaad rakh, teri jaan maine bachayi thi!",
+      ),
+      MapEntry(
+        RegExp(r"^you really think i'm scared of you$"),
+        "Tujhe lagta hai main tujhse darta hoon?",
+      ),
+      MapEntry(
+        RegExp(r"^shut up and listen for once$"),
+        "Shut up and listen for once.",
+      ),
+      MapEntry(
+        RegExp(r"^that was a mistake$"),
+        "That was a mistake.",
+      ),
+      MapEntry(
+        RegExp(r"^i didn't ask for your help$"),
+        "I didn't ask for your help.",
+      ),
+      MapEntry(
+        RegExp(r"^leave me alone right now$"),
+        "Leave me alone right now.",
+      ),
+      MapEntry(
+        RegExp(r"^don't you dare walk away from me$"),
+        "Don't you dare walk away from me.",
+      ),
+
       // User-approved simple, natural dub-style examples.
       MapEntry(
         RegExp(r"^well your tastes have always trended toward the eclectic$"),
@@ -1998,8 +2037,24 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     for (final part in parts) {
       var converted = _adaptEnglishDubbingDialogue(part);
       if (converted == null) {
-        final hindi = await _translateCue(translator, _prepareEnglishForMlKit(part));
-        converted = _restoreEnglishTerms(_toHinglish(hindi, source: part), part);
+        // Apply the same style rule to every anime and subtitle source:
+        // preserve short, ordinary English lines instead of translating every
+        // cue by default. Explicit natural exceptions above still take priority
+        // (for example, "What happened?" -> "Kya hua?").
+        final wordCount = RegExp(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
+            .allMatches(part)
+            .length;
+        if (wordCount <= 5) {
+          converted = part.trim();
+        } else {
+          // Longer cues go through the context-preserving translation path.
+          // Do not add explanatory wording or expand the source dialogue.
+          final hindi = await _translateCue(
+            translator,
+            _prepareEnglishForMlKit(part),
+          );
+          converted = _restoreEnglishTerms(_toHinglish(hindi, source: part), part);
+        }
       }
       results.add(dialogue ? '- $converted' : converted);
     }

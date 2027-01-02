@@ -2076,6 +2076,23 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       'bankai', 'nakama', 'shinobi', 'yokai', 'kaiju',
     };
     const ordinary = <String>{'I', "I'm", "I'll", "I've", "I'd"};
+    // Keep the English content vocabulary that ML Kit has already carried
+    // through into its Hindi-script output. This creates the requested
+    // intermediate Hinglish balance without replacing Hindi grammar with
+    // broken word-for-word English. Function words stay available for Hindi
+    // sentence flow; meaningful nouns, verbs, adjectives and anime terms are
+    // restored in English whenever their transliterated form is present.
+    const functionWords = <String>{
+      'the', 'a', 'an', 'and', 'or', 'but', 'if', 'then', 'than', 'that',
+      'this', 'these', 'those', 'who', 'what', 'when', 'where', 'why', 'how',
+      'which', 'whose', 'whom', 'with', 'from', 'into', 'onto', 'over', 'under',
+      'for', 'to', 'of', 'in', 'on', 'at', 'by', 'as', 'is', 'am', 'are',
+      'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does',
+      'did', 'will', 'would', 'can', 'could', 'should', 'may', 'might', 'must',
+      'not', 'no', 'yes', 'it', 'its', 'he', 'she', 'they', 'we', 'you', 'me',
+      'him', 'her', 'them', 'us', 'my', 'your', 'his', 'their', 'our', 'i',
+      'so', 'very', 'just', 'only', 'also', 'too', 'there', 'here', 'now',
+    };
 
     final terms = <String, String>{};
     for (final match in RegExp(r"[A-Za-z][A-Za-z'\-]*").allMatches(source)) {
@@ -2087,7 +2104,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       final after = source.substring(match.end);
       final isName = word[0] != word[0].toLowerCase() &&
           (!startsSentence || RegExp(r'^\s*[,!]').hasMatch(after));
-      if (isName || animeTerms.contains(word.toLowerCase())) {
+      final lower = word.toLowerCase();
+      final keepEnglishContentWord = word.length >= 4 && !functionWords.contains(lower);
+      if (isName || animeTerms.contains(lower) || keepEnglishContentWord) {
         terms[key(word)] = word;
       }
     }
@@ -2122,8 +2141,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         if (wordCount <= 5) {
           converted = part.trim();
         } else {
-          // Longer cues go through the context-preserving translation path.
-          // Do not add explanatory wording or expand the source dialogue.
+          // Longer cues target an intermediate Hinglish mix: retain meaningful
+          // English content words wherever ML Kit carries them through, while
+          // using casual Hindi for sentence structure and connective wording.
+          // This aims for roughly 60% everyday English vocabulary and 40% Hindi
+          // rather than formal Hindi or a mechanically split sentence. Do not
+          // add explanatory wording or expand the source dialogue.
           final hindi = await _translateCue(
             translator,
             _prepareEnglishForMlKit(part),

@@ -1690,26 +1690,25 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     'अनुमति':'permission', 'प्रश्न':'सवाल', 'असंभव':'impossible', 'संभव':'possible',
   };
 
-  // Formal "aap" to familiar "tum". Handle inflected pronouns as well as
-  // the standalone form, and adjust agreement when any aap-form is the subject.
+  // Formal "aap" to familiar "tum".
   static const Map<String, String> _casualYou = <String, String>{
     'आपका':'तुम्हारा', 'आपकी':'तुम्हारी', 'आपके':'तुम्हारे', 'आपको':'तुम्हें',
-    'आपसे':'तुमसे', 'आपने':'तुमने', 'आपमें':'तुममें', 'आपपर':'तुमपर',
-    'आप':'तुम',
+    'आपसे':'तुमसे', 'आपने':'तुमने', 'आप':'तुम',
     'कीजिए':'करो', 'कीजिये':'करो', 'दीजिए':'दो', 'दीजिये':'दो',
     'लीजिए':'लो', 'लीजिये':'लो', 'आइए':'आओ', 'आइये':'आओ', 'जाइए':'जाओ',
     'जाइये':'जाओ', 'रुकिए':'रुको', 'रुकिये':'रुको', 'देखिए':'देखो',
     'देखिये':'देखो', 'सुनिए':'सुनो', 'सुनिये':'सुनो', 'बताइए':'बताओ',
-    'बताइये':'बताओ', 'रहिए':'रहो', 'रहिये':'रहो', 'चलिए':'चलो',
-    'बैठिए':'बैठो', 'बैठिये':'बैठो',
+    'बताइये':'बताओ', 'रहिए':'रहो', 'चलिए':'चलो', 'बैठिए':'बैठो',
   };
 
   String _replaceHindi(String input, Map<String, String> table) {
     var out = input;
     for (final entry in table.entries) {
+      // Most entries are absent from a given line; skip them cheaply.
       if (!out.contains(entry.key)) continue;
+      // Dart's \b does not work with Devanagari, so check the neighbours.
       out = out.replaceAll(
-        RegExp('(?<![\\u0900-\\u0963])${RegExp.escape(entry.key)}(?![\\u0900-\\u0963])'),
+        RegExp('(?<![\u0900-\u0963])${entry.key}(?![\u0900-\u0963])'),
         entry.value,
       );
     }
@@ -1717,21 +1716,18 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   }
 
   String _useCasualYou(String input) {
+    // Work clause by clause so a verb is only changed when "aap" is its subject.
     return input.splitMapJoin(
       RegExp(r'[,.?!;।\n]| कि | लेकिन '),
       onNonMatch: (clause) {
-        final hasAapSubject = RegExp(
-          r'(?<![\u0900-\u0963])आप(?![\u0900-\u0963])',
-        ).hasMatch(clause);
-        final otherSubject = RegExp(
-          r'(?<![\u0900-\u0963])(?:मैं|हम|वे|वो|ये|लोग)(?![\u0900-\u0963])',
-        ).hasMatch(clause);
+        final words = clause.split(RegExp(r'\s+'));
+        final saysYou = words.contains('आप');
         var out = clause;
-        if (hasAapSubject && !otherSubject) {
+        if (saysYou && !words.any(const ['मैं', 'हम', 'वे', 'वो', 'ये', 'लोग'].contains)) {
           out = out
-              .replaceAll(RegExp('(?<![\\u0900-\\u0963])हैं(?![\\u0900-\\u0963])'), 'हो')
-              .replaceAll(RegExp('ेंगे(?![\\u0900-\\u0963])'), 'ोगे')
-              .replaceAll(RegExp('ेंगी(?![\\u0900-\\u0963])'), 'ोगी');
+              .replaceAll(RegExp('(?<![\u0900-\u0963])हैं(?![\u0900-\u0963])'), 'हो')
+              .replaceAll(RegExp('ेंगे(?![\u0900-\u0963])'), 'ोगे')
+              .replaceAll(RegExp('ेंगी(?![\u0900-\u0963])'), 'ोगी');
         }
         return _replaceHindi(out, _casualYou);
       },
@@ -1749,12 +1745,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     var text = input;
     composed.forEach((from, to) => text = text.replaceAll(from, to));
 
-    // Keep formal address only when an honorific is being used as direct
-    // address ("Sir, ..." / "..., ma'am"), not merely mentioned in a sentence.
     final respectful = RegExp(
-      r"^\s*(?:sir|ma'?am|madam|master|lord|lady|sensei|your\s+(?:majesty|highness|honou?r))\b\s*[,!:]|[,!]\s*(?:sir|ma'?am|madam|master|lord|lady|sensei)\b|-[a-z]+(?:sama|san|dono)\b",
+      r"\b(sir|ma'?am|madam|master|lord|lady|mister|mr|mrs|sensei|your (majesty|highness|honou?r))\b|-(sama|san|dono)\b",
       caseSensitive: false,
-    ).hasMatch(source.trim());
+    ).hasMatch(source);
     if (source.isNotEmpty && !respectful) text = _useCasualYou(text);
     text = _replaceHindi(text, _casualHindi);
 
@@ -1852,6 +1846,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         RegExp(r"^flood the rivers set fire to the mountains$"),
         "Rivers mein flood lao, mountains jala do!",
       ),
+      MapEntry(
+        RegExp(r"^the task is to overcome the spirit within and recover the sword$"),
+        "Humein andar ki spirit ko defeat karke sword wapas leni hai.",
+      ),
 
       // Expressive lines. Strong language only where the English is strong.
       MapEntry(
@@ -1888,7 +1886,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       MapEntry(RegExp(r"^what the fuck$"), "Yeh kya bakchodi hai?"),
       MapEntry(RegExp(r"^god damn it$"), "Dhat teri!"),
       MapEntry(RegExp(r"^shit$"), "Shit yaar!"),
-      MapEntry(RegExp(r"^(fuck off|get the fuck out)$"), "Dafa ho ja!"),
+      MapEntry(RegExp(r"^(fuck off|get the fuck out)$"), "Dafa ho ja, bc!"),
       MapEntry(RegExp(r"^piss off$"), "Dafa ho ja!"),
     ];
 
@@ -1898,22 +1896,33 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     return null;
   }
 
-  // Expand common contractions and unambiguous slang before ML Kit. Avoid
-  // context-sensitive forms such as "ain't", "ya", and idioms whose meaning
-  // changes with context; ML Kit should translate those in their full sentence.
+  // Rewrite slang and idioms into plain English so ML Kit translates the
+  // meaning instead of the words.
   String _prepareEnglishForMlKit(String input) {
     const plain = <String, String>{
       r"you've gotta": 'you have to', r"i've gotta": 'i have to',
-      r"we've gotta": 'we have to', r"gotta": 'have to',
-      r"gonna": 'going to', r"wanna": 'want to', r"outta": 'out of',
+      r"we've gotta": 'we have to', r"gotta": 'have to', r"gonna": 'going to',
+      r"wanna": 'want to', r"outta": 'out of',
       r"kinda": 'kind of', r"sorta": 'sort of', r"lemme": 'let me',
-      r"gimme": 'give me', r"dunno": "do not know", r"c'mon": 'come on',
-      r"y'all": 'you all',
+      r"gimme": 'give me', r"dunno": "don't know", r"c'mon": 'come on',
+      r"i ain't": 'i am not', r"you ain't": 'you are not',
+      r"we ain't": 'we are not', r"they ain't": 'they are not', r"ain't": 'is not', r"y'all": 'all of you', r"ya": 'you',
+      r"a piece of cake": 'very easy', r"piece of cake": 'very easy',
+      r"knock it off": 'stop it', r"cut it out": 'stop it',
+      r"screwed up": 'made a mistake', r"hang in there": "don't give up",
+      r"watch your back": 'be careful', r"beats me": "I don't know",
+      r"my bad": 'my mistake', r"you bet": 'of course',
+      r"out of the question": 'not possible', r"back off": 'stay away',
+      r"get lost": 'go away', r"hold it right there": 'stop right there',
+      r"you're on your own": 'nobody will help you',
+      r"cost an arm and a leg": 'be very expensive',
+      r"break a leg": 'good luck', r"spill the beans": 'tell the secret',
+      r"under the weather": 'sick', r"call it a day": 'stop for today',
     };
     var text = input.replaceAll('’', "'").replaceAll(RegExp(r"'em\b"), 'them');
     for (final entry in plain.entries) {
       text = text.replaceAllMapped(
-        RegExp("(?<![A-Za-z'])${RegExp.escape(entry.key)}(?![A-Za-z'])", caseSensitive: false),
+        RegExp('(?<![A-Za-z\'])${entry.key}(?![A-Za-z\'])', caseSensitive: false),
         (match) {
           final found = match[0]!;
           final startsUpper = found[0] != found[0].toLowerCase();
@@ -1925,8 +1934,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     return text;
   }
 
-  // ML Kit can transliterate proper names. Restore source spellings, including
-  // names at sentence start and hyphenated names, after Hinglish conversion.
+  // ML Kit turns names into Hindi letters, so "Tanjiro" can come back as
+  // "tanjeero". Restore the spelling used in the English line.
   String _restoreEnglishTerms(String hinglish, String source) {
     String key(String word) => word
         .toLowerCase()
@@ -1939,27 +1948,25 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       'mononoke', 'chakra', 'jutsu', 'senpai', 'sensei', 'shinigami', 'hokage',
       'bankai', 'nakama', 'shinobi', 'yokai', 'kaiju',
     };
-    const nonNames = <String>{
-      'I', "I'm", "I'll", "I've", "I'd", 'The', 'A', 'An', 'This', 'That',
-      'These', 'Those', 'He', 'She', 'It', 'We', 'They', 'You', 'Yes', 'No',
-      'Well', 'But', 'And', 'So', 'Then', 'Now', 'When', 'What', 'Why', 'How',
-      'Who', 'Where', 'There', 'Here', 'Please', 'Okay', 'Oh', 'Hey', 'Yeah',
-    };
+    const ordinary = <String>{'I', "I'm", "I'll", "I've", "I'd"};
 
     final terms = <String, String>{};
-    for (final match in RegExp(r"[A-Za-z][A-Za-z']*(?:-[A-Za-z][A-Za-z']*)*").allMatches(source)) {
-      final word = match[0]!.replaceAll(RegExp(r"'s$", caseSensitive: false), '');
-      if (word.length < 3 || nonNames.contains(word)) continue;
-      final lower = word.toLowerCase();
-      final looksLikeName = word[0] != word[0].toLowerCase() &&
-          !nonNames.contains(word);
-      if (looksLikeName || animeTerms.contains(lower)) {
+    for (final match in RegExp(r"[A-Za-z][A-Za-z'\-]*").allMatches(source)) {
+      final word = match[0]!.replaceAll(RegExp(r"'s$"), '');
+      if (word.length < 3 || ordinary.contains(word)) continue;
+      final before = source.substring(0, match.start).trimRight();
+      final startsSentence =
+          before.isEmpty || RegExp(r'[.!?"\n\-]$').hasMatch(before);
+      final after = source.substring(match.end);
+      final isName = word[0] != word[0].toLowerCase() &&
+          (!startsSentence || RegExp(r'^\s*[,!]').hasMatch(after));
+      if (isName || animeTerms.contains(word.toLowerCase())) {
         terms[key(word)] = word;
       }
     }
     if (terms.isEmpty) return hinglish;
     return hinglish.replaceAllMapped(
-      RegExp(r"[A-Za-z]+(?:-[A-Za-z]+)*"),
+      RegExp(r'[A-Za-z]+'),
       (match) => terms[key(match[0]!)] ?? match[0]!,
     );
   }
@@ -2014,7 +2021,16 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     for (final rule in phraseRules) {
       if (rule.key.hasMatch(normalized)) return rule.value;
     }
-    return input;
+    var out = input;
+    out = out.replaceAll(
+      RegExp(r'\bkam se kam kahne ke liye\b', caseSensitive: false),
+      'kam se kam',
+    );
+    out = out.replaceAll(
+      RegExp(r'\badviteey\b', caseSensitive: false),
+      'unusual',
+    );
+    return out;
   }
 
   bool _containsDevanagari(String value) => RegExp(r'[\u0900-\u097F]').hasMatch(value);

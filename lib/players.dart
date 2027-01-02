@@ -1548,21 +1548,23 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   // Words whose everyday spelling differs from a letter-by-letter reading.
   static const Map<String, String> _romanWords = <String, String>{
     'है':'hai', 'हैं':'hain', 'नहीं':'nahi', 'में':'mein', 'मैं':'main',
-    'यह':'yeh', 'ये':'ye', 'वह':'woh', 'वे':'woh', 'हूँ':'hoon', 'हूं':'hoon',
+    'यह':'ye', 'ये':'ye', 'वह':'woh', 'वे':'woh', 'हूँ':'hoon', 'हूं':'hoon',
     'हाँ':'haan', 'हां':'haan', 'क्यों':'kyun', 'आ':'aa', 'आप':'aap',
     'वाला':'wala', 'वाली':'wali', 'वाले':'wale', 'वाह':'wah', 'वापस':'wapas',
     'तुम्हारा':'tumhara', 'तुम्हारी':'tumhari', 'तुम्हारे':'tumhare',
     'हमारा':'hamara', 'हमारी':'hamari', 'हमारे':'hamare',
-    'हमें':'humein', 'तुम्हें':'tumhe', 'उन्हें':'unhe', 'इन्हें':'inhe',
-    'मुझे':'mujhe', 'ज्यादा':'zyada', 'ज़्यादा':'zyada', 'बहुत':'bahut',
+    'हमें':'humein', 'तुम्हें':'tumhein', 'उन्हें':'unhein', 'इन्हें':'inhein',
+    'मुझे':'mujhe', 'ज्यादा':'zyada', 'ज़्यादा':'zyada', 'बहुत':'bohot',
     'गए':'gaye', 'गई':'gayi', 'आए':'aaye', 'आई':'aayi',
     'लिए':'liye', 'दिए':'diye', 'किए':'kiye', 'चाहिए':'chahiye',
     'कह':'keh', 'रह':'reh', 'रहना':'rehna', 'कहना':'kehna',
     'यहाँ':'yahan', 'यहां':'yahan', 'वहाँ':'wahan', 'वहां':'wahan',
     'कहाँ':'kahan', 'कहां':'kahan', 'शहर':'shehar', 'पहले':'pehle',
-    'पहला':'pehla', 'पहली':'pehli', 'बकवास':'bakwas', 'विश्वास':'vishwas',
+    'पहला':'pehla', 'पहली':'pehli', 'बकवास':'bakwaas', 'विश्वास':'vishwas',
     'दोस्तों':'doston', 'लोगों':'logon', 'डॉक्टर':'doctor',
     'हम':'hum', 'हमने':'humne', 'हमको':'humko', 'हमसे':'humse',
+    'वो':'woh', 'वैसे':'waise', 'कुछ':'kuch', 'पूछ':'pooch',
+    'अच्छा':'accha', 'अच्छी':'acchi', 'अच्छे':'acche',
   };
 
   static const Map<String, String> _romanConsonants = <String, String>{
@@ -1674,91 +1676,139 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   static const Map<String, String> _casualHindi = <String, String>{
     'कृपया प्रतीक्षा करें':'please wait करो',
     'क्षमा कीजिए':'sorry', 'क्षमा करें':'sorry', 'माफ़ कीजिए':'sorry', 'माफ कीजिए':'sorry',
+    'निश्चित रूप से':'पक्का', 'प्रतीत होता है':'लगता है', 'प्रतीत होती है':'लगती है',
+    'प्रदान करना':'देना', 'प्रदान करने':'देने', 'के कारण':'की वजह से',
     'वास्तव में':'actually', 'इस प्रकार':'ऐसे', 'किस प्रकार':'कैसे',
     'के अतिरिक्त':'के अलावा', 'शामिल होने':'join करने', 'शामिल हो जाओ':'join करो',
-    'किन्तु':'लेकिन', 'किंतु':'लेकिन', 'परन्तु':'लेकिन', 'परंतु':'लेकिन',
+    'किन्तु':'पर', 'किंतु':'पर', 'परन्तु':'पर', 'परंतु':'पर', 'लेकिन':'पर',
     'यदि':'अगर', 'अत्यधिक':'बहुत ज़्यादा', 'अधिक':'ज़्यादा', 'केवल':'सिर्फ',
     'कृपया':'please', 'धन्यवाद':'thanks', 'अवश्य':'ज़रूर', 'शीघ्र':'जल्दी',
     'प्रारंभ':'शुरू', 'आरंभ':'शुरू', 'समाप्त':'खत्म', 'पर्याप्त':'काफ़ी',
-    'आवश्यकता':'ज़रूरत', 'आवश्यक':'ज़रूरी', 'सहायता':'help', 'समस्या':'problem',
-    'प्रयास':'effort', 'समय':'time', 'प्रतीक्षा':'wait', 'चेतावनी':'warning', 'सक्रिय':'active',
-    'संगठित':'organized', 'व्यवस्थित':'organized', 'शत्रु':'enemy', 'मित्र':'friend',
+    'आवश्यकता':'ज़रूरत', 'आवश्यक':'ज़रूरी', 'प्रयास':'कोशिश',
     'क्रोधित':'गुस्सा', 'क्रोध':'गुस्सा', 'भयभीत':'डरा हुआ', 'भय':'डर',
-    'विचित्र':'अजीब', 'कठिन':'मुश्किल', 'स्थिति':'situation', 'शक्तिशाली':'powerful',
-    'शक्ति':'power', 'मृत्यु':'मौत', 'सुरक्षा':'safety', 'रहस्य':'secret',
-    'गुप्त':'secret', 'समूह':'group', 'महत्वपूर्ण':'important', 'निर्णय':'decision',
-    'अनुमति':'permission', 'प्रश्न':'सवाल', 'असंभव':'impossible', 'संभव':'possible',
-    // Prefer everyday English terms over Sanskritized vocabulary in anime dialogue.
-    'मानव रूप':'human form', 'मानव':'human', 'मनुष्य':'human', 'मनुष्यों':'humans',
-    'अन्य':'other', 'अनेक':'many', 'प्राणी':'creature', 'जीव':'creature',
-    'पशु':'animal', 'जानवरों':'animals', 'जानवर':'animal', 'रूप':'form',
-    'आकार':'form', 'शरीर':'body', 'स्वरूप':'form', 'प्रकार':'type',
-    'अस्तित्व':'existence', 'उद्देश्य':'purpose', 'कारण':'reason', 'वास्तविकता':'reality',
-    'असाधारण':'unusual', 'अद्भुत':'amazing', 'भयानक':'terrible', 'प्राचीन':'ancient',
-    'वर्तमान':'current', 'भविष्य':'future', 'अतीत':'past', 'आक्रमण':'attack',
-    'रक्षा':'protect', 'उपयोग':'use', 'प्राप्त':'get', 'प्रदान':'give',
-    // Additional high-frequency formal/bookish Hindi terms. Keep common
-    // conversational Hindi (मैं, तुम, क्या, है, नहीं, etc.) unchanged.
-    'तथा':'and', 'एवं':'and', 'अथवा':'or', 'अन्यथा':'otherwise',
-    'अतः':'so', 'इसलिए':'isliye', 'क्योंकि':'kyunki', 'फलस्वरूप':'as a result',
-    'वस्तुतः':'actually', 'निश्चित रूप से':'definitely', 'निःसंदेह':'definitely',
-    'कदापि':'never', 'सदैव':'hamesha', 'तत्काल':'right away',
-    'तुरंत':'right away', 'विलंब':'delay', 'विलम्ब':'delay', 'पूर्व':'before',
-    'पश्चात':'after', 'उपरांत':'after', 'संबंधित':'related', 'समस्त':'all',
-    'संपूर्ण':'complete', 'पूर्णतः':'completely', 'विशेषतः':'especially',
-    'विशेषकर':'especially', 'सामान्यतः':'usually', 'प्रायः':'usually',
-    'अधिकांश':'most', 'अल्प':'few', 'न्यूनतम':'minimum', 'अधिकतम':'maximum',
-    'प्रत्येक':'each', 'व्यक्ति':'person', 'व्यक्तियों':'people',
-    'महिला':'woman', 'पुरुष':'man', 'बालक':'boy', 'बालिका':'girl',
-    'युवक':'young man', 'युवती':'young woman', 'परिवार':'family',
-    'आवश्यकता है':'need', 'अनिवार्य':'must', 'उचित':'right', 'अनुचित':'wrong',
-    'उपयुक्त':'suitable', 'अनुपयुक्त':'not suitable', 'अपराध':'crime',
-    'अपराधी':'criminal', 'दंड':'punishment', 'सजा':'punishment',
-    'आदेश':'order', 'निर्देश':'instruction', 'सूचना':'information',
-    'घोषणा':'announcement', 'निवेदन':'request', 'आग्रह':'request',
-    'स्वीकार':'accept', 'अस्वीकार':'reject', 'अस्वीकृत':'rejected',
-    'अनुमोदन':'approval', 'सहमति':'agreement', 'असहमति':'disagreement',
-    'उपलब्ध':'available', 'अनुपलब्ध':'unavailable', 'सफलता':'success',
-    'असफलता':'failure', 'विफल':'failed', 'प्रभावित':'affected',
-    'प्रभाव':'effect', 'परिणाम':'result', 'निष्कर्ष':'conclusion',
-    'प्रमाण':'proof', 'सबूत':'proof', 'सत्य':'truth', 'असत्य':'false',
-    'झूठ':'lie', 'वास्तविक':'real', 'काल्पनिक':'fictional',
-    'प्राकृतिक':'natural', 'अप्राकृतिक':'unnatural', 'संदेह':'doubt',
-    'संदिग्ध':'suspicious', 'विश्वास':'trust', 'अविश्वास':'distrust',
-    'आश्चर्य':'surprise', 'आश्चर्यजनक':'surprising', 'क्रूर':'cruel',
-    'निर्दयी':'cruel', 'दयालु':'kind', 'साहसी':'brave', 'बहादुर':'brave',
-    'निर्बल':'weak', 'दुर्बल':'weak', 'बलवान':'strong', 'सामर्थ्य':'ability',
-    'क्षमता':'ability', 'कौशल':'skill', 'ज्ञान':'knowledge', 'बुद्धिमान':'smart',
-    'मूर्ख':'fool', 'अज्ञानी':'ignorant', 'शत्रुता':'hostility',
-    'मित्रता':'friendship', 'युद्ध':'war', 'संघर्ष':'fight', 'विजय':'victory',
-    'पराजय':'defeat', 'स्वतंत्रता':'freedom', 'बंधन':' ಬಂಧन',
-    'कारागार':'prison', 'कैद':'prison', 'कैदी':'prisoner',
-    'आवश्यकतानुसार':'as needed', 'यथाशीघ्र':'as soon as possible',
-    'कृत्रिम':'artificial', 'प्राचीनतम':'oldest', 'आधुनिक':'modern',
-    'विकसित':'developed', 'विकास':'development', 'परिवर्तन':'change',
-    'परिवर्तित':'changed', 'निर्माण':'creation', 'निर्मित':'created',
-    'विनाश':'destruction', 'विनष्ट':'destroyed', 'उत्पन्न':'created',
-    'उत्पत्ति':'origin', 'कार्यक्षेत्र':'field', 'प्रक्रिया':'process',
-    'पद्धति':'method', 'व्यवहार':'behaviour', 'आचरण':'behaviour',
-    'परिस्थिति':'situation', 'परिस्थितियाँ':'situations', 'घटना':'incident',
-    'घटनाएँ':'incidents', 'स्थान':'place', 'क्षेत्र':'area', 'दिशा':'direction',
-    'मार्ग':'way', 'उपाय':'solution', 'समाधान':'solution', 'विकल्प':'option',
-    'चयन':'choice', 'उद्देश्यपूर्ण':'intentional', 'अनजाने में':'by accident',
-    'जानबूझकर':'on purpose', 'सावधान':'careful', 'सावधानी':'care',
-    'सुरक्षित':'safe', 'असुरक्षित':'unsafe', 'खतरनाक':'dangerous',
-    'विनम्र':'polite', 'असभ्य':'rude', 'सम्मान':'respect', 'अपमान':'insult',
-    'अपमानित':'insulted', 'प्रशंसा':'praise', 'आलोचना':'criticism',
-    'अनुभव':'experience', 'अनुभूति':'feeling', 'भावना':'emotion',
-    'विचार':'thought', 'कल्पना':'imagination', 'स्मृति':'memory',
-    'याददाश्त':'memory', 'संदेश':'message', 'उत्तर':'answer', 'प्रत्युत्तर':'reply',
-    'प्रतीत':'seem', 'दृश्य':'scene', 'अदृश्य':'invisible', 'दृष्टि':'sight',
-    'श्रवण':'hearing', 'आवाज़':'voice', 'ध्वनि':'sound', 'उच्चारण':'pronunciation',
-    'प्रवेश':'entry', 'निकास':'exit', 'आगमन':'arrival', 'प्रस्थान':'departure',
-    'उपस्थिति':'presence', 'अनुपस्थिति':'absence', 'साक्षात्कार':'interview',
-    'परिचय':'introduction', 'पहचान':'identity', 'अपरिचित':'unknown',
-    'परिचित':'familiar', 'अचानक':'suddenly', 'क्रमशः':'one by one',
-    'धीरे-धीरे':'slowly', 'अंततः':'finally', 'अंतिमतः':'finally',
+    'विचित्र':'अजीब', 'कठिन':'मुश्किल', 'प्रश्न':'सवाल',
+    'मानव रूप':'human form',
+    'अन्य':'दूसरे', 'अनेक':'कई', 'तथा':'और', 'एवं':'और', 'अथवा':'या',
+    'अन्यथा':'वरना', 'अतः':'तो', 'फलस्वरूप':'इसलिए',
+    'निःसंदेह':'पक्का', 'कदापि':'कभी', 'सदैव':'हमेशा', 'तत्काल':'फ़ौरन',
+    'विलंब':'देर', 'विलम्ब':'देर', 'पश्चात':'बाद', 'उपरांत':'बाद',
+    'समस्त':'सारे', 'संपूर्ण':'पूरा', 'पूर्णतः':'पूरी तरह', 'विशेषतः':'खासकर',
+    'विशेषकर':'खासकर', 'सामान्यतः':'आमतौर पर', 'प्रत्येक':'हर',
+    'बालक':'लड़का', 'बालिका':'लड़की', 'अनिवार्य':'ज़रूरी', 'उचित':'सही',
+    'अनुचित':'गलत', 'प्राप्त':'हासिल', 'अंततः':'आखिरकार',
+    'यथाशीघ्र':'जल्द से जल्द', 'परिवर्तन':'बदलाव',
   };
+
+  // English words that Indian dubbing usually keeps. A Hindi word is swapped
+  // back only when the English line actually used that word, so this works for
+  // any subtitle file and never adds vocabulary that was not spoken.
+  static const Map<String, List<String>> _familiarEnglish = <String, List<String>>{
+    'actually': ['असल में'],
+    'help': ['सहायता'],
+    'problem': ['समस्या'],
+    'time': ['समय'],
+    'wait': ['प्रतीक्षा'],
+    'warning': ['चेतावनी'],
+    'active': ['सक्रिय'],
+    'organized': ['संगठित', 'व्यवस्थित'],
+    'enemy': ['शत्रु'],
+    'friend': ['मित्र'],
+    'situation': ['स्थिति'],
+    'powerful': ['शक्तिशाली'],
+    'power': ['शक्ति', 'ताकत', 'ताक़त'],
+    'safety': ['सुरक्षा'],
+    'secret': ['रहस्य', 'गुप्त', 'सीक्रेट'],
+    'group': ['समूह'],
+    'important': ['महत्वपूर्ण', 'अहम'],
+    'decision': ['निर्णय'],
+    'permission': ['अनुमति'],
+    'impossible': ['असंभव'],
+    'possible': ['संभव'],
+    'beautiful': ['खूबसूरत', 'सुंदर'],
+    'different': ['विभिन्न', 'भिन्न'],
+    'easy': ['आसान'],
+    'perfect': ['उत्तम'],
+    'unique': ['अद्वितीय', 'अनूठा', 'अनूठी', 'अनोखा', 'अनोखी'],
+    'ordinary': ['साधारण', 'सामान्य'],
+    'lucky': ['भाग्यशाली', 'खुशकिस्मत'],
+    'funny': ['मज़ेदार', 'मजेदार'],
+    'fake': ['नकली'],
+    'harmless': ['हानिरहित'],
+    'ancient': ['प्राचीन'],
+    'legendary': ['पौराणिक'],
+    'honorable': ['सम्मानजनक', 'माननीय'],
+    'pathetic': ['दयनीय'],
+    'selfish': ['स्वार्थी'],
+    'annoying': ['कष्टप्रद'],
+    'aggressive': ['आक्रामक'],
+    'confused': ['भ्रमित'],
+    'temporary': ['अस्थायी', 'अस्थाई'],
+    'personal': ['व्यक्तिगत', 'निजी'],
+    'injured': ['घायल', 'ज़ख्मी'],
+    'tough': ['सख्त'],
+    'immortal': ['अमर'],
+    'idiot': ['बेवकूफ', 'बेवकूफ़', 'मूर्ख'],
+    'human': ['मानव'],
+    'humans': ['इंसानों', 'मनुष्यों'],
+    'animal': ['पशु'],
+    'animals': ['जानवरों', 'पशुओं'],
+    'form': ['रूप'],
+    'monster': ['राक्षस', 'दानव'],
+    'demon': ['राक्षस', 'दानव', 'दैत्य'],
+    'parasites': ['परजीवी'],
+    'idea': ['विचार'],
+    'control': ['नियंत्रण'],
+    'respect': ['सम्मान', 'आदर'],
+    'attack': ['आक्रमण', 'हमला', 'हमले'],
+    'attacked': ['आक्रमण किया', 'हमला किया'],
+    'fight': ['लड़ाई'],
+    'energy': ['ऊर्जा'],
+    'spectral': ['वर्णक्रमीय', 'स्पेक्ट्रल'],
+    'weapon': ['हथियार'],
+    'crowbar': ['सब्बल', 'क्रॉबार', 'क्रोबार'],
+    'gift': ['उपहार', 'तोहफा', 'तोहफ़ा'],
+    'story': ['कहानी'],
+    'memory': ['याददाश्त', 'स्मृति'],
+    'drama': ['नाटक'],
+    'savior': ['उद्धारकर्ता'],
+    'owner': ['मालिक'],
+    'promise': ['वादा'],
+    'interest': ['रुचि', 'दिलचस्पी'],
+    'tension': ['तनाव'],
+    'risk': ['जोखिम'],
+    'meeting': ['बैठक', 'सभा'],
+    'lecture': ['व्याख्यान', 'भाषण'],
+    'response': ['प्रतिक्रिया'],
+    'orders': ['आदेशों', 'आदेश'],
+    'priorities': ['प्राथमिकताएं', 'प्राथमिकताएँ', 'प्राथमिकता'],
+    'location': ['स्थान'],
+    'team': ['दल'],
+    'chief': ['प्रमुख', 'मुखिया'],
+    'headquarters': ['मुख्यालय'],
+    'coordinates': ['निर्देशांक'],
+    'report': ['रिपोर्ट', 'सूचना'],
+    'custody': ['हिरासत'],
+    'details': ['विवरण'],
+    'treatment': ['उपचार', 'इलाज'],
+    'testing': ['परीक्षण'],
+    'hospital': ['अस्पताल'],
+  };
+
+  String _useFamiliarEnglish(String hindi, String source) {
+    if (source.isEmpty) return hindi;
+    final spoken = RegExp(r'[a-z]+')
+        .allMatches(source.toLowerCase())
+        .map((match) => match[0]!)
+        .toSet();
+    final table = <String, String>{};
+    for (final entry in _familiarEnglish.entries) {
+      if (!spoken.contains(entry.key)) continue;
+      for (final word in entry.value) {
+        table[word] = entry.key;
+      }
+    }
+    return _replaceHindi(hindi, table);
+  }
 
   // Formal "aap" to familiar "tum".
   static const Map<String, String> _casualYou = <String, String>{
@@ -1820,6 +1870,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       caseSensitive: false,
     ).hasMatch(source);
     if (source.isNotEmpty && !respectful) text = _useCasualYou(text);
+    text = _useFamiliarEnglish(text, source);
     text = _replaceHindi(text, _casualHindi);
 
     final roman = text
@@ -1855,13 +1906,17 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       'what': 'Kya?', 'why': 'Kyun?', 'how': 'Kaise?', 'who': 'Kaun?',
       'wait': 'Ruko!', 'hey wait': 'Oye, ruko!', 'stop': 'Ruk jao!',
       'stop it': 'Bas karo!', 'run': 'Bhaago!', "let's go": 'Chalo!',
-      'come on': 'Chalo na!', 'i see': 'Accha...', 'really': 'Sach mein?',
+      'come on': 'Come on!', 'i see': 'Accha...', 'really': 'Sach mein?',
       'seriously': 'Seriously?', 'no way': 'No way!', 'watch out': 'Bach ke!',
       'look out': 'Bach ke!', 'of course': 'Haan, bilkul.', 'i know': 'Pata hai.',
       "i don't know": 'Pata nahi.', 'never mind': 'Chhodo, jaane do.',
       'thank you': 'Thank you.', 'thanks': 'Thanks.', "i'm sorry": 'Sorry.',
       'bring it on': 'Aa ja, dekhte hain!', 'leave it to me': 'Mujh pe chhod do.',
-      'damn it': 'Oh no yaar!', 'shut up': 'Chup kar!',
+      'damn it': 'Dammit!', 'dammit': 'Dammit!', 'shut up': 'Chup kar!',
+      "what's wrong": 'Kya hua?', 'what is wrong': 'Kya hua?',
+      'what happened': 'Kya hua?', 'what is it': 'Kya baat hai?',
+      "don't move": 'Hilna mat!', 'be quiet': 'Chup raho!',
+      'got it': 'Samajh gaya.', 'goodbye': 'Alvida.',
     };
     final reaction = reactions[normalized];
     if (reaction != null) {
@@ -1870,32 +1925,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }
 
     final rules = <MapEntry<RegExp, String>>[
-      // Keep already-natural English dialogue unchanged; translate only lines
-      // where the short Hindi expression is more natural.
-      MapEntry(RegExp(r"^what happened$"), "Kya hua?"),
-      MapEntry(RegExp(r"^don't move$"), "Don't move!"),
-      MapEntry(
-        RegExp(r"^i know what you're thinking$"),
-        "I know what you're thinking.",
-      ),
-      MapEntry(
-        RegExp(r"^this is getting ridiculous$"),
-        "This is getting ridiculous.",
-      ),
-      MapEntry(RegExp(r"^are you serious$"), "Are you serious?"),
       // Keep common anime exposition concise and avoid literal, formal Hindi phrasing.
       MapEntry(
         RegExp(r"^some of us have taken human form and others animal$"),
         "Hum mein se kuch ne humans form liya hai aur kuch ne animals ka.",
-      ),
-      // Preserve these natural English lines as explicitly requested.
-      MapEntry(
-        RegExp(r"^what are you doing here$"),
-        "What are you doing here?",
-      ),
-      MapEntry(
-        RegExp(r"^i don't believe this$"),
-        "I don't believe this.",
       ),
       // Concise anime-dub style: preserve the intent without formal or padded Hindi.
       MapEntry(
@@ -1905,26 +1938,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       MapEntry(
         RegExp(r"^you really think i'm scared of you$"),
         "Tujhe lagta hai main tujhse darta hoon?",
-      ),
-      MapEntry(
-        RegExp(r"^shut up and listen for once$"),
-        "Shut up and listen for once.",
-      ),
-      MapEntry(
-        RegExp(r"^that was a mistake$"),
-        "That was a mistake.",
-      ),
-      MapEntry(
-        RegExp(r"^i didn't ask for your help$"),
-        "I didn't ask for your help.",
-      ),
-      MapEntry(
-        RegExp(r"^leave me alone right now$"),
-        "Leave me alone right now.",
-      ),
-      MapEntry(
-        RegExp(r"^don't you dare walk away from me$"),
-        "Don't you dare walk away from me.",
       ),
 
       // User-approved simple, natural dub-style examples.
@@ -1996,10 +2009,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         RegExp(r"^(i hate this|i can't stand this|i cannot stand this|i don't like any of this|i do not like any of this)$"),
         "Mujhe yeh sab bilkul pasand nahi.",
       ),
-      MapEntry(RegExp(r"^(what the hell is this|what the hell is going on)$"), "Yeh kya ho raha hai?"),
+      MapEntry(RegExp(r"^(what the hell is this|what the hell is going on)$"), "Ye kya ho raha hai?"),
       MapEntry(
         RegExp(r"^(what the fuck is this|what the fuck is going on|what is this bullshit)$"),
-        "Yeh kya chutiyapa chal raha hai idhar?",
+        "Ye kya chutiyapa chal raha hai idhar?",
       ),
       MapEntry(RegExp(r"^oh shit (i'm|i am) (completely |totally |so )?(screwed|done for|in deep trouble)$"),
         "Shit... ab toh buri tarah lag gaye mere."),
@@ -2009,10 +2022,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         RegExp(r"^(you've got to be kidding me|you have got to be kidding me|are you kidding me|you gotta be kidding me)$"),
         "Mazak kar rahe ho kya?",
       ),
-      MapEntry(RegExp(r"^what the hell$"), "Yeh kya ho raha hai?"),
-      MapEntry(RegExp(r"^what the fuck$"), "Yeh kya bakchodi hai?"),
+      MapEntry(RegExp(r"^what the hell$"), "Ye kya ho raha hai?"),
+      MapEntry(RegExp(r"^what the fuck$"), "Ye kya bakchodi hai?"),
       MapEntry(RegExp(r"^god damn it$"), "Dhat teri!"),
-      MapEntry(RegExp(r"^shit$"), "Shit yaar!"),
+      MapEntry(RegExp(r"^shit$"), "Shit!"),
       MapEntry(RegExp(r"^(fuck off|get the fuck out)$"), "Dafa ho ja, bc!"),
       MapEntry(RegExp(r"^piss off$"), "Dafa ho ja!"),
     ];
@@ -2046,7 +2059,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       r"break a leg": 'good luck', r"spill the beans": 'tell the secret',
       r"under the weather": 'sick', r"call it a day": 'stop for today',
     };
-    var text = input.replaceAll('’', "'").replaceAll(RegExp(r"'em\b"), 'them');
+    var text = input
+        .replaceAll('’', "'")
+        .replaceAll(RegExp(r"'em\b"), 'them')
+        // "dealin'" -> "dealing"
+        .replaceAllMapped(RegExp(r"\b([A-Za-z]{3,})in'(?![A-Za-z])"),
+            (match) => '${match[1]}ing')
+        .replaceAll(RegExp(r'\bpicking up any\b', caseSensitive: false), 'sensing any');
     for (final entry in plain.entries) {
       text = text.replaceAllMapped(
         RegExp('(?<![A-Za-z\'])${entry.key}(?![A-Za-z\'])', caseSensitive: false),
@@ -2076,24 +2095,6 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       'bankai', 'nakama', 'shinobi', 'yokai', 'kaiju',
     };
     const ordinary = <String>{'I', "I'm", "I'll", "I've", "I'd"};
-    // Keep the English content vocabulary that ML Kit has already carried
-    // through into its Hindi-script output. This creates the requested
-    // intermediate Hinglish balance without replacing Hindi grammar with
-    // broken word-for-word English. Function words stay available for Hindi
-    // sentence flow; meaningful nouns, verbs, adjectives and anime terms are
-    // restored in English whenever their transliterated form is present.
-    const functionWords = <String>{
-      'the', 'a', 'an', 'and', 'or', 'but', 'if', 'then', 'than', 'that',
-      'this', 'these', 'those', 'who', 'what', 'when', 'where', 'why', 'how',
-      'which', 'whose', 'whom', 'with', 'from', 'into', 'onto', 'over', 'under',
-      'for', 'to', 'of', 'in', 'on', 'at', 'by', 'as', 'is', 'am', 'are',
-      'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does',
-      'did', 'will', 'would', 'can', 'could', 'should', 'may', 'might', 'must',
-      'not', 'no', 'yes', 'it', 'its', 'he', 'she', 'they', 'we', 'you', 'me',
-      'him', 'her', 'them', 'us', 'my', 'your', 'his', 'their', 'our', 'i',
-      'so', 'very', 'just', 'only', 'also', 'too', 'there', 'here', 'now',
-    };
-
     final terms = <String, String>{};
     for (final match in RegExp(r"[A-Za-z][A-Za-z'\-]*").allMatches(source)) {
       final word = match[0]!.replaceAll(RegExp(r"'s$"), '');
@@ -2105,8 +2106,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       final isName = word[0] != word[0].toLowerCase() &&
           (!startsSentence || RegExp(r'^\s*[,!]').hasMatch(after));
       final lower = word.toLowerCase();
-      final keepEnglishContentWord = word.length >= 4 && !functionWords.contains(lower);
-      if (isName || animeTerms.contains(lower) || keepEnglishContentWord) {
+      if (isName || animeTerms.contains(lower)) {
         terms[key(word)] = word;
       }
     }
@@ -2117,46 +2117,75 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     );
   }
 
+  // Exclamations that Indian anime dubs leave as they are.
+  static const String _interjections =
+      'well|oh|ah|ahh|huh|hmm|hmph|heh|tsk|phew|whoa|woah|wow|ugh|sheesh|jeez|'
+      'oopsie|damn|dammit|crap|shit|okay|ok|sorry|hey|bye';
+
   Future<String> _translateEnglishCue(
       OnDeviceTranslator translator, String text) async {
     // A cue starting each line with a dash has two speakers. Otherwise a line
     // break is only wrapping, and ML Kit does better with the whole sentence.
     final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
     final dialogue = lines.length > 1 && lines.every((l) => l.startsWith('-'));
-    final parts = dialogue
-        ? lines.map((l) => l.substring(1).trim()).toList()
-        : <String>[lines.join(' ')];
+    final parts = dialogue ? lines : <String>[lines.join(' ')];
 
     final results = <String>[];
     for (final part in parts) {
-      var converted = _adaptEnglishDubbingDialogue(part);
-      if (converted == null) {
-        // Apply the same style rule to every anime and subtitle source:
-        // preserve short, ordinary English lines instead of translating every
-        // cue by default. Explicit natural exceptions above still take priority
-        // (for example, "What happened?" -> "Kya hua?").
-        final wordCount = RegExp(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
-            .allMatches(part)
-            .length;
-        if (wordCount <= 5) {
-          converted = part.trim();
-        } else {
-          // Longer cues target an intermediate Hinglish mix: retain meaningful
-          // English content words wherever ML Kit carries them through, while
-          // using casual Hindi for sentence structure and connective wording.
-          // This aims for roughly 60% everyday English vocabulary and 40% Hindi
-          // rather than formal Hindi or a mechanically split sentence. Do not
-          // add explanatory wording or expand the source dialogue.
-          final hindi = await _translateCue(
-            translator,
-            _prepareEnglishForMlKit(part),
-          );
-          converted = _restoreEnglishTerms(_toHinglish(hindi, source: part), part);
-        }
-      }
-      results.add(dialogue ? '- $converted' : converted);
+      final dash = part.startsWith('-');
+      final line = dash ? part.substring(1).trim() : part;
+      final converted = await _translateEnglishLine(translator, line);
+      results.add(dash ? '- $converted' : converted);
     }
     return results.join('\n');
+  }
+
+  Future<String> _translateEnglishLine(
+      OnDeviceTranslator translator, String line) async {
+    final adapted = _adaptEnglishDubbingDialogue(line);
+    if (adapted != null) return adapted;
+    // Title cards and on-screen names such as "#1 ..." or "NACHI".
+    if (line.startsWith('#') || RegExp(r'^[A-Z]{2,}$').hasMatch(line)) return line;
+
+    // Keep a leading "Well," / "Huh?!" and translate only what follows.
+    final lead = RegExp(
+          '^(?:(?:$_interjections)\\b(?:[,.!?…]+|\\s*[—–])\\s*)+',
+          caseSensitive: false,
+        ).stringMatch(line) ??
+        '';
+    var rest = line.substring(lead.length).trim();
+    final opening = lead.trim().replaceFirst(RegExp(r'^Hey!'), 'Oye!');
+    if (!RegExp(r'[A-Za-z]').hasMatch(rest) ||
+        RegExp('^(?:$_interjections)\$', caseSensitive: false).hasMatch(rest)) {
+      return rest.isEmpty ? opening : line;
+    }
+
+    // "W-What?" confuses ML Kit: translate without the stutter, then redo it.
+    final stutter = RegExp(r'^([A-Za-z])-(?=\1)', caseSensitive: false).hasMatch(rest);
+    if (stutter) rest = rest.substring(2);
+
+    var converted = _adaptEnglishDubbingDialogue(rest);
+    if (converted == null) {
+      final hindi = await _translateCue(translator, _prepareEnglishForMlKit(rest));
+      converted = _restoreEnglishTerms(_toHinglish(hindi, source: rest), rest);
+    }
+    if (converted.isEmpty) return line;
+
+    // Keep interrupted and trailing-off lines that way.
+    final cutOff = rest.endsWith('—') || rest.endsWith('--');
+    if (cutOff || rest.endsWith('...') || rest.endsWith('…')) {
+      final body = converted.replaceFirst(RegExp(r'[\s.,!?…—-]+$'), '');
+      converted = '$body${cutOff ? '—' : '...'}';
+    }
+    if (stutter) converted = '${converted[0]}-$converted';
+    if (opening.isEmpty) return converted;
+
+    // "Well, mujhe ..." continues the sentence, unless it starts with a name.
+    final first = converted.split(RegExp(r'[\s,.!?]')).first;
+    if (opening.endsWith(',') && !rest.contains(first)) {
+      converted = converted[0].toLowerCase() + converted.substring(1);
+    }
+    return '$opening $converted';
   }
 
   // Whole-line fixes for translated or Hindi-subtitle lines.
@@ -2175,9 +2204,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         RegExp(r"^mujhe tumha?ri baat samajh nahi aayi$"),
         "Samajh nahi aaya tum kya keh rahe ho.",
       ),
-      MapEntry(RegExp(r"^yeh bilkul impossible hai$"), "That's impossible!"),
+      MapEntry(RegExp(r"^yeh? bilkul impossible hai$"), "That's impossible!"),
       MapEntry(RegExp(r"^please mera wait karo$"), "Please mera wait karo."),
-      MapEntry(RegExp(r"^yeh sirf galti se hua tha samjhe$"), "Bas galti se hua tha, okay?"),
+      MapEntry(RegExp(r"^yeh? sirf galti se hua tha samjhe$"), "Bas galti se hua tha, okay?"),
       MapEntry(
         RegExp(r"^chup raho (v|w)arna main tumhara munh tod d(u|oo)nga$"),
         "Chup kar, warna abhi pitega tu!",

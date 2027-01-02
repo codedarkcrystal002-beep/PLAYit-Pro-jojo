@@ -1704,6 +1704,16 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
   // any subtitle file and never adds vocabulary that was not spoken.
   static const Map<String, List<String>> _familiarEnglish = <String, List<String>>{
     'actually': ['असल में'],
+    'chill': ['शांत', 'आराम'],
+    'relax': ['आराम', 'शांत'],
+    'serious': ['गंभीर'],
+    'weird': ['अजीब', 'विचित्र'],
+    'ridiculous': ['हास्यास्पद', 'बेतुका'],
+    'annoying': ['कष्टप्रद', 'परेशान करने वाला'],
+    'hell': ['नरक'],
+    'exit': ['निकास', 'बाहर निकलना'],
+    'evacuate': ['खाली करना', 'निकासी करना'],
+    'immediately': ['तुरंत', 'तत्काल'],
     'help': ['सहायता'],
     'problem': ['समस्या'],
     'time': ['समय'],
@@ -1800,13 +1810,20 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
         .allMatches(source.toLowerCase())
         .map((match) => match[0]!)
         .toSet();
-    final table = <String, String>{};
+    final candidates = <String, Set<String>>{};
     for (final entry in _familiarEnglish.entries) {
       if (!spoken.contains(entry.key)) continue;
       for (final word in entry.value) {
-        table[word] = entry.key;
+        candidates.putIfAbsent(word, () => <String>{}).add(entry.key);
       }
     }
+    // A Hindi equivalent may belong to more than one English word. Only
+    // restore unambiguous matches, so singular/plural and verb forms do not
+    // overwrite one another.
+    final table = <String, String>{
+      for (final entry in candidates.entries)
+        if (entry.value.length == 1) entry.key: entry.value.single,
+    };
     return _replaceHindi(hindi, table);
   }
 
@@ -1911,7 +1928,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
       'look out': 'Bach ke!', 'of course': 'Haan, bilkul.', 'i know': 'Pata hai.',
       "i don't know": 'Pata nahi.', 'never mind': 'Chhodo, jaane do.',
       'thank you': 'Thank you.', 'thanks': 'Thanks.', "i'm sorry": 'Sorry.',
-      'bring it on': 'Aa ja, dekhte hain!', 'leave it to me': 'Mujh pe chhod do.',
+      'bring it on': 'Ho jaye phir!', 'leave it to me': 'Mujh pe chhod do.',
       'damn it': 'Dammit!', 'dammit': 'Dammit!', 'shut up': 'Chup kar!',
       "what's wrong": 'Kya hua?', 'what is wrong': 'Kya hua?',
       'what happened': 'Kya hua?', 'what is it': 'Kya baat hai?',
@@ -1925,6 +1942,29 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> with WidgetsBinding
     }
 
     final rules = <MapEntry<RegExp, String>>[
+      // Idioms and conversational expressions: translate the intended meaning,
+      // not the literal words produced by a machine translator.
+      MapEntry(
+        RegExp(r"^(you are|you're) (completely |totally |absolutely )?dead meat$"),
+        "Tu toh gaya ab!",
+      ),
+      MapEntry(
+        RegExp(r"^(now )?(just )?chill( the hell)? out$"),
+        "Ab bas chill karo!",
+      ),
+      MapEntry(
+        RegExp(r"^(no hard feelings)( okay| ok)?$"),
+        "Bura mat manna.",
+      ),
+      MapEntry(
+        RegExp(r"^that's (completely |totally |absolutely |utterly )?ridiculous$"),
+        "Yeh bilkul bakwas hai.",
+      ),
+      MapEntry(
+        RegExp(r"^(we need to|we have to|we must) evacuate (immediately|right now|now)$"),
+        "Turant exit lena hoga yahan se.",
+      ),
+
       // Keep common anime exposition concise and avoid literal, formal Hindi phrasing.
       MapEntry(
         RegExp(r"^some of us have taken human form and others animal$"),
